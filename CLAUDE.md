@@ -63,6 +63,16 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
   mit Asset `gym-app.apk`. Neueste APK immer unter `releases/latest/download/gym-app.apk`.
   Signiert mit dem Debug-Keystore des Expo-Templates (gleich bleibend, Updates installieren sich drüber).
 - `.github/workflows/web.yml`: Web-Export mit `EXPO_BASE_URL=/gym-app`, Deploy auf GitHub Pages.
+- `.github/workflows/android-smoke.yml`: baut dieselbe App für x86_64, startet sie im Emulator und prüft per
+  `uiautomator`, dass der Login-Screen erscheint (die Handy-APK ist nur arm64 und läuft im x86-Emulator nicht).
+- `e2e/`: Browser-Test der Webversion gegen einen nachgebauten Supabase-Server mit synthetischen Daten.
+- GraphQL ist aus Claude-Sessions gesperrt: Releases/Runs per `gh api repos/...` (REST) abfragen.
+
+## Offene Punkte
+
+- `claim_import()` kann nach dem ersten Login gelöscht werden (Supabase-Advisor warnt, ist aber abgesichert).
+- Bestätigungslinks von Supabase zeigen auf die Standard-Site-URL; die Allowlist bestätigt die eigene Adresse
+  deshalb direkt beim Registrieren.
 
 ## Ideen für später
 
