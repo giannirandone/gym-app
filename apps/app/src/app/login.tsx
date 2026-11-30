@@ -33,8 +33,12 @@ export default function Login() {
         const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
         if (error) setMsg({ text: german(error.message) });
         else if (!data.session) {
-          setMsg({ ok: true, text: 'Fast geschafft: Öffne den Bestätigungslink in deiner E-Mail. Die Seite danach darf leer bleiben. Dann hier anmelden.' });
-          setMode('in');
+          // freigeschaltete Adressen sind sofort bestätigt: direkt anmelden
+          const login = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+          if (login.error) {
+            setMsg({ ok: true, text: 'Fast geschafft: Öffne den Bestätigungslink in deiner E-Mail. Die Seite danach darf leer bleiben. Dann hier anmelden.' });
+            setMode('in');
+          }
         }
       }
     } catch (e) {

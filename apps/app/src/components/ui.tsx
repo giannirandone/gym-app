@@ -335,7 +335,7 @@ export function Sheet({ visible, onClose, title, children, footer }: { visible: 
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} style={{ flex: 1 }}>
         <Pressable style={sh.backdrop} onPress={onClose} accessibilityLabel="Schließen" />
         <View style={[sh.panel, { paddingBottom: Math.max(insets.bottom, S.lg) }]}>
           <View style={sh.grip} />

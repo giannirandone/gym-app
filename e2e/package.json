@@ -1,0 +1,12 @@
+{
+  "name": "gym-e2e",
+  "private": true,
+  "description": "Browser end-to-end check of the web build against a fake Supabase",
+  "scripts": {
+    "fake": "node fake.cjs",
+    "run": "node run.cjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

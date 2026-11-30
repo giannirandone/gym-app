@@ -1,0 +1,22 @@
+{
+  "ex": [
+    ["T1", "Latzug (Maschine)", "Lat Pulldown (Machine)", "lats", ["biceps"], "machine", "weight_reps", "kg", 5, {}],
+    ["T2", "Brustpresse (Maschine)", "Chest Press (Machine)", "chest", ["shoulders", "triceps"], "machine", "weight_reps", "kg", 5, {}],
+    ["T3", "Beinpresse", "Leg Press", "quadriceps", ["glutes", "hamstrings"], "machine", "weight_reps", "kg", 10, {"Sitz": "4"}],
+    ["T4", "Plank", "Plank", "abdominals", [], "none", "duration", "kg", 2.5, {}]
+  ],
+  "rt": [["Ganzkörper", 0, false]],
+  "re": [
+    [0, 0, 0, 0, 8, 12, 90, null, null, [[50, 12], [50, 11], [50, 10]], "Startwert"],
+    [0, 1, 1, 0, 8, 12, 90, null, null, [[40, 12], [40, 12], [40, 12]], "Startwert"],
+    [0, 2, 2, null, 10, 15, 120, null, {"triggerReps": 15, "dropPct": 20}, [[100, 15], [100, 14], [100, 13]], "Startwert"],
+    [0, 3, 3, null, null, null, 60, null, null, [[null, null], [null, null]], "Startwert"]
+  ],
+  "ss": [
+    [0, "Ganzkörper", 12, 70, null, [[0, 0, 0, null, "n45kx12 n45kx12 n45kx11"], [1, 1, 0, null, "n35kx12 n35kx12 n35kx12"], [2, 2, null, "Sitz 4", "n90kx15 n90kx15 n90kx14"], [3, 3, null, null, "n_kx_d45 n_kx_d40"]]],
+    [0, "Ganzkörper", 9, 65, null, [[0, 0, 0, null, "n50kx10 n50kx9 n50kx9"], [1, 1, 0, null, "n40kx10 n40kx10 n40kx9"], [2, 2, null, null, "n100kx13 n100kx12 n100kx12"], [3, 3, null, null, "n_kx_d50 n_kx_d45"]]],
+    [0, "Ganzkörper", 5, 72, null, [[0, 0, 0, null, "n50kx11 n50kx10 n50kx10"], [1, 1, 0, null, "n40kx12 n40kx11 n40kx11"], [2, 2, null, null, "n100kx14 n100kx13 n100kx13"], [3, 3, null, null, "n_kx_d55 n_kx_d50"]]],
+    [0, "Ganzkörper", 2, 68, null, [[0, 0, 0, null, "n50kx12 n50kx11 n50kx10"], [1, 1, 0, null, "n40kx12 n40kx12 n40kx12"], [2, 2, null, null, "n100kx15 n100kx14 n100kx13"], [3, 3, null, null, "n_kx_d60 n_kx_d55"]]]
+  ],
+  "pause": null
+}

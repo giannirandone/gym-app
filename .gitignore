@@ -1,9 +1,11 @@
 node_modules/
 dist/
+dist-e2e/
 .expo/
 expo-env.d.ts
 apps/app/android/
 apps/app/ios/
+e2e/shots/
 *.log
 .env
 .env.*
@@ -16,4 +18,3 @@ fixtures/private/
 .metro-health-check*
 *.tsbuildinfo
 .DS_Store
-dist-e2e/
