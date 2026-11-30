@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C, MAX_WIDTH, R, S } from '@/lib/theme';
+import { t } from '@/lib/i18n';
 import { Icon, type IconName } from './icons';
 
 // ---------------------------------------------------------------- text
@@ -66,6 +67,7 @@ export function Screen({
   edges = ['top'],
   footer,
   padBottom = 32,
+  maxWidth = MAX_WIDTH,
 }: {
   children: ReactNode;
   title?: string;
@@ -75,6 +77,7 @@ export function Screen({
   edges?: ('top' | 'bottom')[];
   footer?: ReactNode;
   padBottom?: number;
+  maxWidth?: number;
 }) {
   const insets = useSafeAreaInsets();
   const bottomPad = padBottom + (edges.includes('bottom') ? 0 : insets.bottom);
@@ -91,13 +94,13 @@ export function Screen({
     <SafeAreaView style={l.root} edges={edges}>
       {scroll ? (
         <ScrollView contentContainerStyle={[l.scroll, { paddingBottom: bottomPad }]} keyboardShouldPersistTaps="handled">
-          <View style={l.inner}>
+          <View style={[l.inner, { maxWidth }]}>
             {head}
             {children}
           </View>
         </ScrollView>
       ) : (
-        <View style={[l.inner, { flex: 1, paddingHorizontal: S.lg }]}>
+        <View style={[l.inner, { flex: 1, paddingHorizontal: S.lg, maxWidth }]}>
           {head}
           {children}
         </View>
@@ -187,7 +190,7 @@ export function Button({
   style?: StyleProp<ViewStyle>;
   flex?: boolean;
 }) {
-  const fg = variant === 'primary' ? '#1A0D07' : variant === 'danger' ? C.bad : variant === 'ghost' ? C.accentText : C.text;
+  const fg = variant === 'primary' ? C.onAccent : variant === 'danger' ? C.bad : variant === 'ghost' ? C.accentText : C.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -265,11 +268,11 @@ export function Stepper({ label, value, onMinus, onPlus, hint }: { label: string
     <View style={{ gap: 6 }}>
       <T v="label">{label}</T>
       <Row gap={S.sm}>
-        <IconButton name="minus" label={`${label} weniger`} onPress={onMinus} bg={C.surface2} color={C.text} />
+        <IconButton name="minus" label={t('ui.less', { label })} onPress={onMinus} bg={C.surface2} color={C.text} />
         <View style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: C.surface2, borderRadius: R.md, paddingHorizontal: S.sm }}>
           <Text style={{ color: C.text, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
         </View>
-        <IconButton name="plus" label={`${label} mehr`} onPress={onPlus} bg={C.surface2} color={C.text} />
+        <IconButton name="plus" label={t('ui.more', { label })} onPress={onPlus} bg={C.surface2} color={C.text} />
       </Row>
       {hint ? <T v="small">{hint}</T> : null}
     </View>
@@ -336,7 +339,7 @@ export function Sheet({ visible, onClose, title, children, footer }: { visible: 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} style={{ flex: 1 }}>
-        <Pressable style={sh.backdrop} onPress={onClose} accessibilityLabel="Schließen" />
+        <Pressable style={sh.backdrop} onPress={onClose} accessibilityLabel={t('ui.close')} />
         <View style={[sh.panel, { paddingBottom: Math.max(insets.bottom, S.lg) }]}>
           <View style={sh.grip} />
           {title ? (
@@ -344,7 +347,7 @@ export function Sheet({ visible, onClose, title, children, footer }: { visible: 
               <T v="h2" style={{ flex: 1 }}>
                 {title}
               </T>
-              <IconButton name="close" label="Schließen" onPress={onClose} />
+              <IconButton name="close" label={t('ui.close')} onPress={onClose} />
             </Row>
           ) : null}
           <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ gap: S.md, paddingBottom: S.sm }} keyboardShouldPersistTaps="handled">
@@ -358,7 +361,7 @@ export function Sheet({ visible, onClose, title, children, footer }: { visible: 
 }
 
 const sh = StyleSheet.create({
-  backdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)' },
+  backdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.overlay },
   panel: {
     marginTop: 'auto',
     width: '100%',
@@ -401,7 +404,7 @@ export function Confirm({
       title={title}
       footer={
         <Row>
-          <Button title="Abbrechen" variant="secondary" onPress={onClose} flex />
+          <Button title={t('ui.cancel')} variant="secondary" onPress={onClose} flex />
           <Button
             title={confirm}
             variant={danger ? 'danger' : 'primary'}
@@ -421,21 +424,27 @@ export function Confirm({
 
 // ---------------------------------------------------------------- toast
 
-let showToast: ((msg: string) => void) | null = null;
+interface ToastMsg {
+  text: string;
+  action?: { label: string; onPress: () => void };
+}
 
-export function toast(msg: string) {
-  showToast?.(msg);
+let showToast: ((m: ToastMsg) => void) | null = null;
+
+/** Short message at the bottom. With `action` (e.g. undo) it stays a little longer and is tappable. */
+export function toast(text: string, action?: { label: string; onPress: () => void }) {
+  showToast?.({ text, action });
 }
 
 export function ToastHost() {
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<ToastMsg | null>(null);
   const insets = useSafeAreaInsets();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     showToast = (m) => {
       setMsg(m);
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setMsg(null), 2600);
+      timer = setTimeout(() => setMsg(null), m.action ? 5000 : 2600);
     };
     return () => {
       showToast = null;
@@ -444,9 +453,22 @@ export function ToastHost() {
   }, []);
   if (!msg) return null;
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 90, alignItems: 'center' }}>
-      <View style={{ backgroundColor: C.surface3, paddingHorizontal: 18, paddingVertical: 12, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, maxWidth: 420 }}>
-        <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{msg}</Text>
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 90, alignItems: 'center', paddingHorizontal: S.lg }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md, backgroundColor: C.surface3, paddingLeft: 18, paddingRight: msg.action ? 8 : 18, paddingVertical: msg.action ? 6 : 12, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, maxWidth: 460 }}>
+        <Text style={{ color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1 }}>{msg.text}</Text>
+        {msg.action ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              const a = msg.action!;
+              setMsg(null);
+              a.onPress();
+            }}
+            style={({ pressed }) => [{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: R.pill, backgroundColor: C.accentSoft }, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={{ color: C.accentText, fontSize: 15, fontWeight: '800' }}>{msg.action.label}</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -457,6 +479,79 @@ export function Progress({ value, color = C.accent, height = 8 }: { value: numbe
   return (
     <View style={{ height, borderRadius: height / 2, backgroundColor: C.surface3, overflow: 'hidden' }}>
       <View style={{ width: `${pct * 100}%`, height: '100%', backgroundColor: color, borderRadius: height / 2 }} />
+    </View>
+  );
+}
+
+export function Toggle({ label, hint, value, onChange }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: value }} onPress={() => onChange(!value)} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 52 }, pressed && { opacity: 0.7 }]}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <T style={{ fontWeight: '600' }}>{label}</T>
+        {hint ? <T v="small">{hint}</T> : null}
+      </View>
+      <View style={{ width: 48, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? C.accent : C.surface3, alignItems: value ? 'flex-end' : 'flex-start' }}>
+        <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: value ? C.onAccent : C.dim }} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** Small label + value, for headers and summaries */
+export function Stat({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <View style={{ gap: 2, minWidth: 0 }}>
+      <T v="label" numberOfLines={1}>
+        {label}
+      </T>
+      <Text style={{ color: color ?? C.text, fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+        {value}
+      </Text>
+      {sub ? (
+        <T v="small" numberOfLines={1}>
+          {sub}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** Chips as a single choice */
+export function ChoiceRow<V extends string | number>({ options, value, onChange }: { options: { value: V; label: string }[]; value: V | null | undefined; onChange: (v: V) => void }) {
+  return (
+    <Row wrap gap={S.sm}>
+      {options.map((o) => (
+        <Chip key={String(o.value)} label={o.label} selected={o.value === value} onPress={() => onChange(o.value)} />
+      ))}
+    </Row>
+  );
+}
+
+/** Number with minus/plus and direct typing (decimal comma or point). */
+export function NumberStepper({ label, value, onChange, step, decimals = 2, suffix, min = 0 }: { label: string; value: number | null; onChange: (v: number | null) => void; step: number; decimals?: number; suffix?: string; min?: number }) {
+  const [text, setText] = useState(value == null ? '' : String(value));
+  useEffect(() => setText(value == null ? '' : String(value)), [value]);
+  const f = 10 ** decimals;
+  const bump = (dir: 1 | -1) => onChange(Math.max(min, Math.round(((value ?? 0) + dir * step) * f) / f));
+  return (
+    <View style={{ gap: 6 }}>
+      <T v="label">{label}</T>
+      <Row gap={S.sm}>
+        <IconButton name="minus" label={t('ui.less', { label })} onPress={() => bump(-1)} bg={C.surface2} color={C.text} />
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          onBlur={() => {
+            const v = Number(text.trim().replace(',', '.'));
+            onChange(text.trim() && Number.isFinite(v) ? Math.round(v * f) / f : null);
+          }}
+          keyboardType={decimals ? 'decimal-pad' : 'number-pad'}
+          selectTextOnFocus
+          style={{ flex: 1, minWidth: 0, minHeight: 44, borderRadius: R.md, backgroundColor: C.surface2, color: C.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}
+        />
+        {suffix ? <T v="dim">{suffix}</T> : null}
+        <IconButton name="plus" label={t('ui.more', { label })} onPress={() => bump(1)} bg={C.surface2} color={C.text} />
+      </Row>
     </View>
   );
 }

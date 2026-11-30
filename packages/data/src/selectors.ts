@@ -1,22 +1,39 @@
 import {
+  averageCycleS,
   bestE1rm,
+  computeBests,
+  DEFAULT_FOCUS,
+  DEFAULT_SCHEDULE,
+  detectPr,
   isWorkSet,
+  ratePerWeek,
+  sessionTiming,
+  sessionVolumeKg,
   suggestNextSession,
+  trendSeries,
   weeklyStreak,
+  metricPoints,
+  setsPerMuscle,
   type Absence,
   type ExerciseMeta,
   type Performance,
   type Prescription,
+  type Rate,
+  type ScheduleDefaults,
   type SessionRecord,
+  type SessionTiming,
   type SetRecord,
   type StreakInfo,
+  type TrendPoint,
 } from '@gym/core';
 import type {
   AbsenceRow,
-  BodyMeasurementRow,
   CarryNoteRow,
   ExercisePauseRow,
   ExerciseRow,
+  GoalRow,
+  MetricRow,
+  Prefs,
   RoutineExerciseRow,
   RoutineRow,
   ScheduledSessionRow,
@@ -94,12 +111,20 @@ export interface Derived {
   absences: AbsenceRow[];
   absenceRecs: Absence[];
   currentAbsence: AbsenceRow | null;
+  /** sick or injured recently and not trained since: the start offers a lighter session */
+  recentIllness: AbsenceRow | null;
   settings: UserSettingsRow | null;
+  prefs: Prefs;
+  schedule: ScheduleDefaults;
+  focus: string[];
   weeklyGoal: number;
   gamification: boolean;
   carryNotes: Map<string, CarryNoteRow[]>;
   pauses: Map<string, ExercisePauseRow>;
-  body: BodyMeasurementRow[];
+  metrics: Map<string, MetricRow[]>;
+  weightTrend: TrendPoint[];
+  weightRate: Rate | null;
+  goals: GoalRow[];
   upcoming: ScheduledSessionRow | null;
   streak: StreakInfo;
   suggestion: { start: string; alternatives: string[]; reason: string } | null;
@@ -184,7 +209,17 @@ export function derive(store: Store, now: Date = new Date()): Derived {
   const absenceRecs: Absence[] = absences.map((a) => ({ fromDate: a.from_date, toDate: a.to_date, type: a.type }));
   const currentAbsence = absences.find((a) => a.from_date <= today && (a.to_date == null || a.to_date >= today)) ?? null;
 
+  const doneAfter = (ymd: string) => doneSessions.some((s) => localDate(new Date(s.started_at)) >= ymd);
+  const cutoff = localDate(new Date(now.getTime() - 14 * 86400000));
+  const recentIllness =
+    absences.find(
+      (a) => (a.type === 'sick' || a.type === 'injury') && a.from_date <= today && (a.to_date == null || a.to_date >= cutoff) && !doneAfter(a.from_date),
+    ) ?? null;
+
   const settings = store.all('user_settings')[0] ?? null;
+  const prefs: Prefs = (settings?.prefs as Prefs) ?? {};
+  const schedule: ScheduleDefaults = { ...DEFAULT_SCHEDULE, ...(prefs.schedule ?? {}) };
+  const focus = prefs.focusMuscles?.length ? prefs.focusMuscles : DEFAULT_FOCUS;
   const weeklyGoal = settings?.weekly_goal ?? 2;
   const gamification = settings?.gamification ?? true;
 
@@ -200,7 +235,13 @@ export function derive(store: Store, now: Date = new Date()): Derived {
     pauses.set(p.exercise_id, p);
   }
 
-  const body = [...store.all('body_measurements')].sort((a, b) => Date.parse(a.measured_at) - Date.parse(b.measured_at));
+  const metrics = group(
+    [...store.all('metrics')].sort((a, b) => (a.local_date === b.local_date ? Date.parse(a.measured_at) - Date.parse(b.measured_at) : a.local_date < b.local_date ? -1 : 1)),
+    (m) => m.kind,
+  );
+  const weightTrend = trendSeries(metricPoints(metrics.get('weight') ?? []));
+  const weightRate = ratePerWeek(weightTrend);
+  const goals = [...store.all('goals')].filter((g) => !g.archived).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
 
   const upcoming =
     [...store.all('scheduled_sessions')]
@@ -208,9 +249,9 @@ export function derive(store: Store, now: Date = new Date()): Derived {
       .sort((a, b) => Date.parse(a.planned_start) - Date.parse(b.planned_start))[0] ?? null;
 
   const starts = doneSessions.map((s) => iso(s.started_at));
-  const streak = weeklyStreak(starts, absenceRecs, weeklyGoal, nowIso);
+  const streak = weeklyStreak(starts, weeklyGoal, nowIso);
   const last = doneSessions[doneSessions.length - 1];
-  const suggestion = last ? suggestNextSession(starts, iso(last.ended_at ?? last.started_at), nowIso) : null;
+  const suggestion = last ? suggestNextSession(iso(last.ended_at ?? last.started_at), nowIso, { schedule }) : null;
 
   const lastDoneByRoutine = new Map<string, string>();
   for (const s of doneSessions) if (s.routine_id) lastDoneByRoutine.set(s.routine_id, iso(s.started_at));
@@ -243,12 +284,19 @@ export function derive(store: Store, now: Date = new Date()): Derived {
     absences,
     absenceRecs,
     currentAbsence,
+    recentIllness,
     settings,
+    prefs,
+    schedule,
+    focus,
     weeklyGoal,
     gamification,
     carryNotes,
     pauses,
-    body,
+    metrics,
+    weightTrend,
+    weightRate,
+    goals,
     upcoming,
     streak,
     suggestion,
@@ -293,4 +341,92 @@ export function sessionsPerWeek(d: Derived, weeks: number, now: Date = new Date(
     out.push({ week: localDate(start), count });
   }
   return out;
+}
+
+/** Smoothed series of one metric kind (raw daily means plus trend), oldest first. */
+export function metricTrend(d: Derived, kind: string): TrendPoint[] {
+  if (kind === 'weight') return d.weightTrend;
+  return trendSeries(metricPoints(d.metrics.get(kind) ?? []));
+}
+
+/** Latest value of a metric kind, or null. */
+export function latestMetric(d: Derived, kind: string): MetricRow | null {
+  const list = d.metrics.get(kind);
+  return list?.length ? list[list.length - 1]! : null;
+}
+
+/** Start time of every set that set a record when it was done, oldest first (history replayed in order). */
+export function prDates(d: Derived): string[] {
+  const out: string[] = [];
+  for (const [, perfs] of d.performances) {
+    const ordered = [...perfs].reverse(); // oldest first
+    for (let i = 1; i < ordered.length; i++) {
+      const bests = computeBests(ordered.slice(0, i));
+      if (ordered[i]!.sets.some((s) => detectPr(s, bests).length > 0)) out.push(ordered[i]!.date);
+    }
+  }
+  return out.sort();
+}
+
+export function sessionVolumes(d: Derived): { startedAt: string; volumeKg: number }[] {
+  return d.records.map((r) => ({ startedAt: r.startedAt, volumeKg: sessionVolumeKg(r.performances) }));
+}
+
+/** Timing of a session; the pace of earlier sessions of the same routine serves until 3 sets are logged. */
+export function timingOf(d: Derived, sessionId: string, nowIso: string): SessionTiming | null {
+  const session = d.sessions.find((s) => s.id === sessionId);
+  if (!session) return null;
+  const ses = d.sessionExercises.get(sessionId) ?? [];
+  const exercises = ses.map((se) => {
+    const sets = d.setsBySe.get(se.id) ?? [];
+    const planned = se.status === 'skipped' ? 0 : (se.plan?.targets.length ?? 0);
+    const work = sets.filter((s) => s.kind === 'normal' || s.kind === 'failure').length;
+    return {
+      id: se.id,
+      name: d.exerciseById.get(se.exercise_id)?.name ?? '',
+      sets: sets.map((s) => ({ completedAt: s.completed_at, kind: s.kind })),
+      remaining: Math.max(0, planned - work),
+    };
+  });
+  const earlier = d.doneSessions
+    .filter((s) => s.id !== sessionId && s.routine_id && s.routine_id === session.routine_id)
+    .slice(-5)
+    .map((s) => ({ sets: (d.sessionExercises.get(s.id) ?? []).flatMap((se) => (d.setsBySe.get(se.id) ?? []).map((x) => x.completed_at)) }));
+  let fallback = averageCycleS(earlier);
+  if (fallback == null) {
+    const rests = ses.map((se) => se.plan?.restSeconds).filter((x): x is number => typeof x === 'number' && x > 0);
+    fallback = rests.length ? Math.round(rests.reduce((a, b) => a + b, 0) / rests.length + 40) : 120;
+  }
+  return sessionTiming(session.started_at, exercises, session.status === 'active' ? nowIso : (session.ended_at ?? nowIso), fallback);
+}
+
+/** Average timing of earlier sessions of a routine (minutes and seconds per set), for comparison. */
+export function routinePace(d: Derived, routineId: string | null, excludeId: string): { avgMin: number | null; cycleS: number | null } {
+  if (!routineId) return { avgMin: null, cycleS: null };
+  const list = d.doneSessions.filter((s) => s.routine_id === routineId && s.id !== excludeId && s.ended_at).slice(-5);
+  const mins = list.map((s) => (Date.parse(s.ended_at!) - Date.parse(s.started_at)) / 60000).filter((m) => m > 5 && m < 300);
+  const cycleS = averageCycleS(list.map((s) => ({ sets: (d.sessionExercises.get(s.id) ?? []).flatMap((se) => (d.setsBySe.get(se.id) ?? []).map((x) => x.completed_at)) })));
+  return { avgMin: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null, cycleS };
+}
+
+/**
+ * "Train shorter": which open exercises to drop first. Core exercises stay; among the rest, those
+ * whose primary muscle already has the most hard sets this week go first.
+ */
+export function shortenSuggestion(d: Derived, sessionId: string, nowIso: string): string[] {
+  const ses = (d.sessionExercises.get(sessionId) ?? []).filter((se) => se.status !== 'skipped' && !(d.setsBySe.get(se.id) ?? []).length);
+  if (!ses.length) return [];
+  const now = new Date(nowIso);
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)).toISOString();
+  const week = setsPerMuscle(d.records, d.meta, monday, nowIso);
+  const coreIds = new Set<string>();
+  for (const se of ses) {
+    const re = se.plan?.routineExerciseId ? [...d.routineItems.values()].flat().find((r) => r.id === se.plan!.routineExerciseId) : null;
+    if (re?.is_core) coreIds.add(se.id);
+  }
+  const optional = ses.filter((se) => !coreIds.has(se.id));
+  const pool = optional.length ? optional : ses;
+  const score = (se: SessionExerciseRow) => week.get(d.meta.get(se.exercise_id)?.primaryMuscle ?? '') ?? 0;
+  const sorted = [...pool].sort((a, b) => score(b) - score(a) || b.position - a.position);
+  return sorted.slice(0, Math.max(1, Math.ceil(pool.length / 2))).map((se) => se.id);
 }

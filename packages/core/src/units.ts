@@ -1,4 +1,5 @@
 import type { SetRecord, Unit } from './types';
+import { num } from './i18n';
 
 export const LB_TO_KG = 0.45359237;
 
@@ -25,9 +26,23 @@ export function isOnGrid(value: number, increment: number): boolean {
 }
 
 export function formatLoad(value: number | null | undefined, unit: Unit): string {
-  if (value == null) return 'KG';
-  const v = Math.round(value * 100) / 100;
-  return `${String(v).replace('.', ',')} ${unit}`;
+  if (value == null) return '–';
+  return `${num(value, 2)} ${unit}`;
+}
+
+/** Next step above the current load. An off-grid load (e.g. 16.3 with 2.5 steps) goes to the next grid value. */
+export function stepUp(load: number, increment: number, steps = 1): number {
+  if (!(increment > 0)) return load;
+  let v = isOnGrid(load, increment) ? load + increment : roundToGrid(load, increment, 'up');
+  for (let i = 1; i < steps; i++) v += increment;
+  return Math.round(v * 1000) / 1000;
+}
+
+/** Next step below the current load, never below 0. */
+export function stepDown(load: number, increment: number): number {
+  if (!(increment > 0)) return load;
+  const v = isOnGrid(load, increment) ? load - increment : roundToGrid(load, increment, 'down');
+  return Math.max(0, Math.round(v * 1000) / 1000);
 }
 
 export function isWorkSet(s: SetRecord): boolean {

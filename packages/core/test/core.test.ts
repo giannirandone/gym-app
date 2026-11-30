@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkLoad, comebackAdjust, detectEnteredUnit, detectPr, computeBests, e1rm, nextTargets,
-  suggestDropset, suggestNextSession, summarizeSession, weeklyStreak, roundToGrid,
+  suggestDropset, suggestNextSession, summarizeSession, weeklyStreak, roundToGrid, setLang,
+  computeBadges, evaluateGoal, levers, navyBodyFat, ratePerWeek, sessionTiming, trendSeries, volumeBand, weeklyMuscleSets,
   type ExerciseMeta, type Performance, type SessionRecord, type SetRecord,
 } from '../src';
 
@@ -63,9 +64,15 @@ describe('comeback after a break', () => {
     expect(r.targets).toEqual([{ load: 50, reps: 12 }, { load: 50, reps: 12 }]);
     expect(r.rirBonus).toBe(1);
   });
-  it('22-42 days: 80 % and one set less; illness removes another', () => {
+  it('22-42 days: 80 % and one set less; illness does not stack on top', () => {
     const r = comebackAdjust([{ load: 55, reps: 12 }, { load: 55, reps: 12 }, { load: 55, reps: 10 }], 30, 'severe', 5);
+    expect(r.targets).toEqual([{ load: 45, reps: 12 }, { load: 45, reps: 12 }]);
+  });
+  it('after illness alone: 90 % and RIR +1', () => {
+    const r = comebackAdjust([{ load: 50, reps: 12 }], 3, 'sick', 2.5);
     expect(r.targets).toEqual([{ load: 45, reps: 12 }]);
+    expect(r.rirBonus).toBe(1);
+    expect(r.reason).toBe('Nach Krankheit: 90 % Gewicht, Ziel-RIR plus 1.');
   });
   it('short breaks change nothing', () => {
     expect(comebackAdjust([{ load: 55, reps: 12 }], 4, 'none', 5).applies).toBe(false);
@@ -104,20 +111,23 @@ describe('records', () => {
 });
 
 describe('streak and scheduling', () => {
-  it('sick weeks freeze the streak instead of breaking it', () => {
+  it('any week below the goal breaks the streak, illness included', () => {
     const starts = ['2026-11-02T18:00:00Z', '2026-11-04T18:00:00Z', '2026-11-16T18:00:00Z', '2026-11-18T18:00:00Z', '2026-11-24T18:00:00Z', '2026-11-26T18:00:00Z'];
-    const withSick = weeklyStreak(starts, [{ fromDate: '2026-11-09', toDate: '2026-11-15', type: 'sick' }], 2, '2026-11-30T10:00:00Z');
-    expect(withSick.current).toBe(3);
-    const without = weeklyStreak(starts, [], 2, '2026-11-30T10:00:00Z');
-    expect(without.current).toBe(2);
+    const s = weeklyStreak(starts, 2, '2026-11-30T10:00:00Z');
+    expect(s.current).toBe(2);
+    expect(s.best).toBe(2);
+    expect(s.thisWeek).toBe(0);
+    expect(s.recent[1]).toEqual({ week: '2026-11-23', count: 2 });
   });
-  it('suggests the next slot after 48 h at the usual weekday time', () => {
-    const starts = ['2026-11-10T18:30:00Z', '2026-11-04T18:30:00Z', '2026-10-28T18:30:00Z']; // 19:30 Berlin
-    const r = suggestNextSession(starts, '2026-11-30T20:00:00Z', '2026-11-30T20:30:00Z');
+  it('suggests the next slot after 48 h at the standard time (weekdays 19:00, weekends 16:00)', () => {
+    const r = suggestNextSession('2026-11-30T20:00:00Z', '2026-11-30T20:30:00Z');
     const d = new Date(r.start);
-    expect(d.getDay()).toBe(4); // Thursday
+    expect(d.getDay()).toBe(4); // Wed 21:00 is past 19:00, so Thursday
     expect(d.getHours()).toBe(19);
-    expect(d.getMinutes()).toBe(30);
+    const we = suggestNextSession('2026-12-03T12:00:00Z', '2026-12-03T13:00:00Z');
+    const w = new Date(we.start);
+    expect(w.getDay()).toBe(6);
+    expect(w.getHours()).toBe(16);
   });
 });
 
@@ -139,5 +149,73 @@ describe('session summary', () => {
     expect(s.recommendations.map((r) => r.id)).toContain('gap-biceps');
     expect(s.recommendations[0]?.title).toBe('Bizeps: seit 11 Wochen ohne Satz');
     expect(s.durationMin).toBe(100);
+  });
+});
+
+describe('1.1 engine', () => {
+  it('moves an off-grid load to the next grid value instead of a full step on top', () => {
+    const curl = machine('curl', 2.5, 'kg', 'biceps');
+    const d = nextTargets(curl, { sets: 3, repMin: 10, repMax: 15 }, perf('curl', sets('kg', [16.3, 15], [16.3, 15], [16.3, 15])));
+    expect(d.targets[0]?.load).toBe(17.5);
+  });
+  it('uses reps in reserve: far from failure means one more rep in every set', () => {
+    const vt = machine('vt', 5);
+    const s: SetRecord[] = [{ kind: 'normal', load: 50, unit: 'kg', reps: 10, rir: 3 }, { kind: 'normal', load: 50, unit: 'kg', reps: 9, rir: 4 }];
+    const d = nextTargets(vt, { sets: 2, repMin: 8, repMax: 12 }, perf('vt', s));
+    expect(d.ruleId).toBe('add-rep-reserve');
+    expect(d.targets).toEqual([{ load: 50, reps: 11 }, { load: 50, reps: 10 }]);
+  });
+  it('drop set: always after the last set, but not when the set was easy', () => {
+    const rule = { triggerReps: 1, dropPct: 25 };
+    expect(suggestDropset({ kind: 'normal', load: 20, unit: 'kg', reps: 11 }, rule, 2.5)?.load).toBe(15);
+    expect(suggestDropset({ kind: 'normal', load: 20, unit: 'kg', reps: 11, rir: 3 }, rule, 2.5)).toBeNull();
+  });
+  it('English texts', () => {
+    setLang('en');
+    const r = comebackAdjust([{ load: 50, reps: 12 }], 3, 'sick', 2.5);
+    expect(r.reason).toBe('After being ill: 90 % load, target RIR plus 1.');
+    setLang('de');
+  });
+  it('volume bands follow 10 to 20 hard sets per week', () => {
+    expect(volumeBand(0)).toBe('none');
+    expect(volumeBand(4)).toBe('low');
+    expect(volumeBand(9.5)).toBe('moderate');
+    expect(volumeBand(10)).toBe('target');
+    expect(volumeBand(24)).toBe('high');
+  });
+  it('heatmap and levers: a focus muscle below 10 sets comes first', () => {
+    const meta = new Map<string, ExerciseMeta>([['vt', machine('vt', 5, 'kg', 'lats')]]);
+    const recs: SessionRecord[] = ['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'].map((d, i) => ({
+      id: `s${i}`, routineId: 'r', title: 'A', startedAt: `${d}T18:00:00Z`, endedAt: `${d}T19:00:00Z`, performances: [perf('vt', sets('kg', [50, 10], [50, 10], [50, 10]))],
+    }));
+    const h = weeklyMuscleSets(recs, meta, '2026-11-30T12:00:00Z', 5);
+    expect(h.rows.find((r) => r.muscle === 'lats')?.avg4).toBe(3);
+    const l = levers({ records: recs, meta, performances: new Map(), focus: ['lats'], weeklyGoal: 1, nowIso: '2026-11-30T12:00:00Z' });
+    expect(l[0]?.id).toBe('volume');
+    expect(l[0]?.ref).toBe('volume');
+  });
+  it('body: smoothed trend, weekly rate and the Navy estimate', () => {
+    const pts = Array.from({ length: 29 }, (_, i) => ({ date: `2026-11-${String(i + 1).padStart(2, '0')}`, value: 80 - i * 0.05 }));
+    const tr = trendSeries(pts);
+    const rate = ratePerWeek(tr);
+    expect(rate && rate.perWeek).toBeLessThan(0);
+    expect(navyBodyFat('m', 180, 85, 38)).toBeGreaterThan(10);
+    expect(navyBodyFat('m', 180, 85, 38)).toBeLessThan(25);
+  });
+  it('timing: predicted end from the own pace', () => {
+    const t = sessionTiming('2026-11-30T18:00:00Z', [
+      { id: 'a', name: 'A', remaining: 2, sets: [{ completedAt: '2026-11-30T18:02:00Z', kind: 'normal' }, { completedAt: '2026-11-30T18:04:00Z', kind: 'normal' }, { completedAt: '2026-11-30T18:06:00Z', kind: 'normal' }] },
+    ], '2026-11-30T18:06:30Z', null);
+    expect(t.cycleS).toBe(120);
+    expect(t.predictedEnd).toBe('2026-11-30T18:10:30.000Z');
+  });
+  it('badges and goals come from the history only', () => {
+    const sessions = Array.from({ length: 10 }, (_, i) => ({ startedAt: `2026-10-${String(i * 2 + 1).padStart(2, '0')}T18:00:00Z`, volumeKg: 2000 }));
+    const b = computeBadges({ sessions, prDates: [], weeklyGoal: 1, goals: [] });
+    expect(b.earned.map((x) => x.id)).toEqual(expect.arrayContaining(['sessions-10', 'volume-10']));
+    const g = evaluateGoal({ kind: 'lift', exerciseId: 'vt', load: 55, unit: 'kg', reps: 12 }, {
+      performances: new Map([['vt', [perf('vt', sets('kg', [55, 12]))]]]), meta: new Map(), records: [], metricTrend: () => [], nowIso: '2026-11-30T12:00:00Z', since: '2026-11-01T00:00:00Z',
+    });
+    expect(g.achieved).toBe(true);
   });
 });

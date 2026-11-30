@@ -1,7 +1,8 @@
 # E2E-Check der Webversion
 
-Prüft Login, Claim, Training mit Sätzen, Abschluss, Sync und alle Tabs gegen einen
-nachgebauten Supabase-Server (`fake.cjs`, Daten aus `seed.json`, rein synthetisch).
+Prüft Login, Einführung, Training mit Sätzen, Zeiten, Kürzer trainieren, Abschluss, Sync, alle Tabs,
+Einstellungen, Ziele, Import, Erfolge sowie helles Design auf Englisch und die Desktop-Ansicht der Analyse
+gegen einen nachgebauten Supabase-Server (`fake.cjs`, Daten aus `seed.json` plus synthetische Gewichtswerte).
 
 ```bash
 cd apps/app

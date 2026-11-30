@@ -3,12 +3,16 @@ import {
   computeBests,
   daysBetween,
   detectPr,
+  getLang,
   isWorkSet,
   nextTargets,
   suggestNextSession,
   summarizeSession,
+  tr,
   type Decision,
   type ExerciseFeedback,
+  type GoalSpec,
+  type Illness,
   type Performance,
   type SetKind,
   type Target,
@@ -19,20 +23,30 @@ import { newId } from './ids';
 import type {
   AbsenceRow,
   AbsenceType,
+  AnyRow,
   BaseRow,
-  BodyMeasurementRow,
-  Checkin,
   ExercisePlan,
   ExerciseRow,
+  GoalRow,
+  MetricRow,
   NextTargetChange,
+  Prefs,
   RoutineExerciseRow,
   SessionExerciseRow,
   SessionRow,
   SetLogRow,
   StoredSummary,
+  TableName,
 } from './rows';
+import { STARTER_EXERCISES } from './catalog';
+import { metricDef, type ImportRow } from './metrics';
 import { derive, iso, localDate, metaOf, rxOf, setRecord, type Derived } from './selectors';
 import type { Store } from './store';
+
+interface UndoEntry {
+  label: string;
+  rows: { table: TableName; row: AnyRow }[];
+}
 
 export interface SetInput {
   kind?: SetKind;
@@ -49,6 +63,7 @@ const isWork = (s: { kind: SetKind }) => s.kind === 'normal' || s.kind === 'fail
 /** All reads and writes of the app go through here. */
 export class Gym {
   private cached: Derived | null = null;
+  private undoStack: UndoEntry[] = [];
 
   constructor(
     readonly store: Store,
@@ -67,10 +82,35 @@ export class Gym {
     return { id: newId(), user_id: this.userId(), created_at: now, updated_at: now, deleted_at: null };
   }
 
+  // ---------------------------------------------------------------- undo
+
+  /** Remember rows before a change, so `undo()` can put them back. */
+  private remember(label: string, items: { table: TableName; id: string }[]): void {
+    const rows = items
+      .map(({ table, id }) => ({ table, row: this.store.get(table, id) as AnyRow | undefined }))
+      .filter((x): x is { table: TableName; row: AnyRow } => !!x.row)
+      .map((x) => ({ table: x.table, row: { ...x.row } }));
+    if (!rows.length) return;
+    this.undoStack.push({ label, rows });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+  }
+
+  /** Label of the change that `undo()` would revert, or null. */
+  get undoLabel(): string | null {
+    return this.undoStack[this.undoStack.length - 1]?.label ?? null;
+  }
+
+  undo(): boolean {
+    const e = this.undoStack.pop();
+    if (!e) return false;
+    for (const { table, row } of e.rows) this.store.put(table, { ...row } as never);
+    return true;
+  }
+
   // ---------------------------------------------------------------- sessions
 
   /** Plan for one routine exercise: stored targets, adjusted after a break or illness. */
-  planFor(re: RoutineExerciseRow, checkin: Checkin | null): ExercisePlan {
+  planFor(re: RoutineExerciseRow, illness: Illness = 'none'): ExercisePlan {
     const d = this.d;
     const ex = d.exerciseById.get(re.exercise_id);
     const perfs = d.performances.get(re.exercise_id) ?? [];
@@ -81,8 +121,12 @@ export class Gym {
       base = dec.targets;
       reason = dec.reason;
     }
-    const daysSince = perfs[0] ? daysBetween(perfs[0].date, this.clock().toISOString()) : null;
-    const cb = comebackAdjust(base, daysSince, checkin?.illness ?? 'none', Number(ex?.increment) || 2.5);
+    // targets set after the last performance already account for the break
+    const lastPerf = perfs[0]?.date ?? null;
+    const setAt = re.targets_updated_at ? iso(re.targets_updated_at) : null;
+    const ref = lastPerf && setAt ? (setAt > lastPerf ? setAt : lastPerf) : (lastPerf ?? null);
+    const daysSince = ref ? daysBetween(ref, this.clock().toISOString()) : null;
+    const cb = comebackAdjust(base, daysSince, illness, Number(ex?.increment) || 2.5);
     return {
       routineExerciseId: re.id,
       repMin: re.rep_min,
@@ -98,15 +142,17 @@ export class Gym {
     };
   }
 
-  startSession(routineId: string | null, opts: { variant?: 'full' | 'short'; checkin?: Checkin | null } = {}): string {
+  /** Starts right away. `illness` comes from the optional prompt after a sick day; nothing is asked otherwise. */
+  startSession(routineId: string | null, opts: { variant?: 'full' | 'short'; illness?: Illness } = {}): string {
     const d = this.d;
     const routine = routineId ? this.store.get('routines', routineId) : undefined;
     const variant = opts.variant ?? 'full';
-    const checkin = opts.checkin ?? null;
+    const illness = opts.illness ?? 'none';
+    const checkin = illness !== 'none' ? { illness } : null;
     const session: SessionRow = {
       ...this.base(),
       routine_id: routine ? routine.id : null,
-      title: routine?.name ?? 'Freies Training',
+      title: routine?.name ?? tr('free.title'),
       started_at: this.clock().toISOString(),
       ended_at: null,
       tz: timeZone(),
@@ -121,7 +167,7 @@ export class Gym {
     };
     const items = routine ? (d.routineItems.get(routine.id) ?? []) : [];
     const chosen = variant === 'short' && items.some((i) => i.is_core) ? items.filter((i) => i.is_core) : items;
-    const plans = chosen.map((re) => this.planFor(re, checkin));
+    const plans = chosen.map((re) => this.planFor(re, illness));
     this.store.put('sessions', session);
     chosen.forEach((re, idx) => {
       const pause = d.pauses.get(re.exercise_id);
@@ -132,7 +178,7 @@ export class Gym {
         position: idx,
         superset_group: re.superset_group,
         status: pause ? 'skipped' : 'done',
-        skip_reason: pause ? `Pausiert${pause.reason ? `: ${pause.reason}` : ''}` : null,
+        skip_reason: pause ? 'paused' : null,
         feedback: null,
         notes: null,
         plan: plans[idx]!,
@@ -213,16 +259,18 @@ export class Gym {
     return row;
   }
 
-  updateSet(setId: string, changes: Partial<Pick<SetLogRow, 'kind' | 'load_value' | 'load_unit' | 'reps' | 'rir' | 'duration_s' | 'distance_m'>>): void {
+  updateSet(setId: string, changes: Partial<Pick<SetLogRow, 'kind' | 'load_value' | 'load_unit' | 'reps' | 'rir' | 'duration_s' | 'distance_m'>>, undoLabel?: string): void {
     const cur = this.store.get('set_logs', setId);
     if (!cur) return;
+    if (undoLabel) this.remember(undoLabel, [{ table: 'set_logs', id: setId }]);
     const se = this.store.get('session_exercises', cur.session_exercise_id);
     const next = { ...cur, ...changes };
     if (se) next.is_pr = this.isPr(se, next);
     this.store.put('set_logs', next);
   }
 
-  deleteSet(setId: string): void {
+  deleteSet(setId: string, undoLabel?: string): void {
+    if (undoLabel) this.remember(undoLabel, [{ table: 'set_logs', id: setId }]);
     this.store.remove('set_logs', setId);
   }
 
@@ -243,9 +291,18 @@ export class Gym {
     if (se) this.store.patch('session_exercises', seId, { status: se.plan?.routineExerciseId ? 'done' : 'added', skip_reason: null });
   }
 
-  removeSessionExercise(seId: string): void {
-    for (const s of this.d.setsBySe.get(seId) ?? []) this.store.remove('set_logs', s.id);
+  removeSessionExercise(seId: string, undoLabel?: string): void {
+    const sets = this.d.setsBySe.get(seId) ?? [];
+    if (undoLabel) this.remember(undoLabel, [{ table: 'session_exercises', id: seId }, ...sets.map((s) => ({ table: 'set_logs' as const, id: s.id }))]);
+    for (const s of sets) this.store.remove('set_logs', s.id);
     this.store.remove('session_exercises', seId);
+  }
+
+  /** "Train shorter": skip the given open exercises and mark the session as short. */
+  shortenSession(sessionId: string, seIds: string[]): void {
+    this.remember('short', [{ table: 'sessions', id: sessionId }, ...seIds.map((id) => ({ table: 'session_exercises' as const, id }))]);
+    for (const id of seIds) this.store.patch('session_exercises', id, { status: 'skipped', skip_reason: 'short' });
+    this.store.patch('sessions', sessionId, { variant: 'short' });
   }
 
   setFeedback(seId: string, fb: ExerciseFeedback): void {
@@ -292,7 +349,7 @@ export class Gym {
     const record = d.recordById.get(sessionId);
     if (!record) return null;
     const history = d.records.filter((r) => r.id !== sessionId);
-    const summary = summarizeSession({ session: record, history, meta: d.meta, weeklyGoal: d.weeklyGoal, nowIso: endedAt, absences: d.absenceRecs });
+    const summary = summarizeSession({ session: record, history, meta: d.meta, weeklyGoal: d.weeklyGoal, nowIso: endedAt, focus: d.focus });
 
     const next: NextTargetChange[] = [];
     if (session.routine_id) {
@@ -306,15 +363,14 @@ export class Gym {
         const previous = (d.performances.get(perf.exerciseId) ?? []).filter((p) => p.sessionId !== sessionId);
         let dec: Decision = nextTargets(metaOf(ex), rxOf(re, perf), perf, previous);
         if (se?.plan?.comeback && se.plan.baseTargets.length && metPlan(perf, se.plan.targets) && dec.ruleId !== 'hold-pain') {
-          dec = { targets: se.plan.baseTargets, ruleId: 'comeback-return', ruleVersion: 1, reason: 'Wiedereinstieg geschafft: zurück auf die Ziele von vor der Pause.', inputs: {} };
+          dec = { targets: se.plan.baseTargets, ruleId: 'comeback-return', ruleVersion: 1, reason: tr('cb.return'), inputs: {} };
         }
         if (!dec.targets.length) continue;
         next.push({ exerciseId: perf.exerciseId, before: se?.plan?.targets ?? re.targets, after: dec.targets, reason: dec.reason, ruleId: dec.ruleId });
-        this.store.patch('routine_exercises', re.id, { targets: dec.targets, targets_reason: dec.reason });
+        this.store.patch('routine_exercises', re.id, { targets: dec.targets, targets_reason: dec.reason, targets_updated_at: endedAt });
       }
     }
-    const starts = d.doneSessions.map((s) => iso(s.started_at));
-    const suggestion = suggestNextSession(starts, endedAt, endedAt);
+    const suggestion = suggestNextSession(endedAt, endedAt, { schedule: d.schedule });
     const stored: StoredSummary = { ...summary, next, suggestion };
     this.store.patch('sessions', sessionId, { summary: stored });
 
@@ -340,7 +396,15 @@ export class Gym {
     this.store.remove('sessions', sessionId);
   }
 
-  deleteSession(sessionId: string): void {
+  deleteSession(sessionId: string, undoLabel?: string): void {
+    if (undoLabel) {
+      const ses = this.d.sessionExercises.get(sessionId) ?? [];
+      this.remember(undoLabel, [
+        { table: 'sessions', id: sessionId },
+        ...ses.map((se) => ({ table: 'session_exercises' as const, id: se.id })),
+        ...ses.flatMap((se) => (this.d.setsBySe.get(se.id) ?? []).map((x) => ({ table: 'set_logs' as const, id: x.id }))),
+      ]);
+    }
     for (const se of this.d.sessionExercises.get(sessionId) ?? []) {
       for (const s of this.d.setsBySe.get(se.id) ?? []) this.store.remove('set_logs', s.id);
       this.store.remove('session_exercises', se.id);
@@ -348,7 +412,8 @@ export class Gym {
     this.store.remove('sessions', sessionId);
   }
 
-  updateSession(sessionId: string, changes: Partial<Pick<SessionRow, 'title' | 'rating' | 'notes'>>): void {
+  updateSession(sessionId: string, changes: Partial<Pick<SessionRow, 'title' | 'rating' | 'notes'>>, undoLabel?: string): void {
+    if (undoLabel) this.remember(undoLabel, [{ table: 'sessions', id: sessionId }]);
     this.store.patch('sessions', sessionId, changes);
   }
 
@@ -359,6 +424,10 @@ export class Gym {
       if (s.status === 'confirmed' && Date.parse(s.planned_start) > this.clock().getTime()) this.store.patch('scheduled_sessions', s.id, { status: 'moved' });
     }
     this.store.put('scheduled_sessions', { ...this.base(), routine_id: routineId, planned_start: plannedStart, duration_min: durationMin, status: 'confirmed', session_id: null });
+  }
+
+  moveScheduled(id: string, plannedStart: string): void {
+    this.store.patch('scheduled_sessions', id, { planned_start: plannedStart });
   }
 
   cancelScheduled(id: string): void {
@@ -380,39 +449,87 @@ export class Gym {
     this.store.remove('absences', id);
   }
 
-  /** One entry per day: a second value on the same day is merged into it. */
-  addMeasurement(m: { date: string; weightKg?: number | null; waistCm?: number | null }): void {
-    const existing = this.store.all('body_measurements').find((b) => b.local_date === m.date && b.source === 'app');
-    const changes: Partial<BodyMeasurementRow> = {};
-    if (m.weightKg != null) changes.weight_kg = m.weightKg;
-    if (m.waistCm != null) changes.waist_cm = m.waistCm;
+  /** One value per kind and day from the app: a second entry on the same day replaces it. */
+  addMetric(kind: string, date: string, value: number, opts: { source?: string; unit?: string | null; meta?: Record<string, unknown> | null } = {}): string {
+    const source = opts.source ?? 'app';
+    const existing = this.store.all('metrics').find((m) => m.kind === kind && m.local_date === date && m.source === source);
     if (existing) {
-      this.store.patch('body_measurements', existing.id, changes);
-      return;
+      this.store.patch('metrics', existing.id, { value, meta: opts.meta ?? existing.meta });
+      return existing.id;
     }
     const now = this.clock();
-    const [y, mo, da] = m.date.split('-').map(Number);
+    const [y, mo, da] = date.split('-').map(Number);
     const at = new Date(y!, (mo ?? 1) - 1, da ?? 1, now.getHours(), now.getMinutes());
-    this.store.put('body_measurements', {
+    const row: MetricRow = {
       ...this.base(),
+      kind,
+      local_date: date,
       measured_at: at.toISOString(),
-      local_date: m.date,
-      weight_kg: m.weightKg ?? null,
-      waist_cm: m.waistCm ?? null,
-      body_fat_pct: null,
-      source: 'app',
-    });
+      value,
+      unit: opts.unit ?? (metricDef(kind).unit || null),
+      source,
+      meta: opts.meta ?? null,
+    };
+    this.store.put('metrics', row);
+    return row.id;
   }
 
-  deleteMeasurement(id: string): void {
-    this.store.remove('body_measurements', id);
+  deleteMetric(id: string, undoLabel?: string): void {
+    if (undoLabel) this.remember(undoLabel, [{ table: 'metrics', id }]);
+    this.store.remove('metrics', id);
+  }
+
+  /** Import from another app. Same kind, day and source again: updated, not duplicated. */
+  importMetrics(rows: ImportRow[], source: string): { added: number; updated: number; unchanged: number } {
+    const res = { added: 0, updated: 0, unchanged: 0 };
+    const index = new Map(this.store.all('metrics').filter((m) => m.source === source).map((m) => [`${m.kind}|${m.local_date}`, m]));
+    for (const r of rows) {
+      const key = `${r.kind}|${r.local_date}`;
+      const cur = index.get(key);
+      if (cur) {
+        if (Math.abs(Number(cur.value) - r.value) < 1e-9) res.unchanged++;
+        else {
+          this.store.patch('metrics', cur.id, { value: r.value, measured_at: r.measured_at });
+          res.updated++;
+        }
+        continue;
+      }
+      const row: MetricRow = { ...this.base(), kind: r.kind, local_date: r.local_date, measured_at: r.measured_at, value: r.value, unit: r.unit, source, meta: null };
+      this.store.put('metrics', row);
+      index.set(key, row);
+      res.added++;
+    }
+    return res;
+  }
+
+  // ---------------------------------------------------------------- goals
+
+  addGoal(spec: GoalSpec, title: string | null = null, targetDate: string | null = null): string {
+    const row: GoalRow = { ...this.base(), kind: spec.kind, title, params: spec, target_date: targetDate, achieved_at: null, archived: false };
+    this.store.put('goals', row);
+    return row.id;
+  }
+
+  updateGoal(id: string, changes: Partial<Pick<GoalRow, 'title' | 'params' | 'target_date' | 'archived'>>): void {
+    this.store.patch('goals', id, changes);
+  }
+
+  /** Persist the first time a goal was met (used for the badge date). */
+  markGoalAchieved(id: string, at: string): void {
+    const g = this.store.get('goals', id);
+    if (g && !g.achieved_at) this.store.patch('goals', id, { achieved_at: at });
+  }
+
+  deleteGoal(id: string, undoLabel?: string): void {
+    if (undoLabel) this.remember(undoLabel, [{ table: 'goals', id }]);
+    this.store.remove('goals', id);
   }
 
   // ---------------------------------------------------------------- routines & exercises
 
   createRoutine(name: string): string {
     const routines = this.store.all('routines');
-    const row = { ...this.base(), name: name.trim() || 'Neue Routine', position: routines.length ? Math.max(...routines.map((r) => r.position)) + 1 : 0, notes: null, archived: false, external_id: null };
+    const row = { ...this.base(), name: name.trim() || tr('routine.new'), position: routines.length ? Math.max(...routines.map((r) => r.position)) + 1 : 0, notes: null, archived: false, external_id: null };
     this.store.put('routines', row);
     return row.id;
   }
@@ -461,14 +578,16 @@ export class Gym {
       notes: null,
       dropset: null,
       targets,
-      targets_reason: reason ?? 'Von dir hinzugefügt.',
+      targets_reason: reason ?? tr('reason.added'),
+      targets_updated_at: this.clock().toISOString(),
     };
     this.store.put('routine_exercises', row);
     return row.id;
   }
 
   updateRoutineExercise(id: string, changes: Partial<Pick<RoutineExerciseRow, 'rep_min' | 'rep_max' | 'target_rir' | 'rest_seconds' | 'is_core' | 'notes' | 'dropset' | 'superset_group' | 'targets' | 'targets_reason'>>): void {
-    this.store.patch('routine_exercises', id, changes);
+    const extra = changes.targets ? { targets_updated_at: this.clock().toISOString() } : {};
+    this.store.patch('routine_exercises', id, { ...changes, ...extra });
   }
 
   setRoutineExerciseSets(id: string, count: number): void {
@@ -477,14 +596,14 @@ export class Gym {
     const n = Math.max(1, Math.min(10, Math.round(count)));
     const targets = re.targets.slice(0, n);
     while (targets.length < n) targets.push({ ...(targets[targets.length - 1] ?? { load: null, reps: re.rep_min }) });
-    this.store.patch('routine_exercises', id, { targets, targets_reason: 'Satzzahl von dir angepasst.' });
+    this.store.patch('routine_exercises', id, { targets, targets_reason: tr('reason.sets'), targets_updated_at: this.clock().toISOString() });
   }
 
   setRoutineTarget(id: string, index: number, t: Target): void {
     const re = this.store.get('routine_exercises', id);
     if (!re) return;
     const targets = re.targets.map((x, i) => (i === index ? t : x));
-    this.store.patch('routine_exercises', id, { targets, targets_reason: 'Ziel von dir gesetzt.' });
+    this.store.patch('routine_exercises', id, { targets, targets_reason: tr('reason.manual'), targets_updated_at: this.clock().toISOString() });
   }
 
   moveRoutineExercise(id: string, dir: -1 | 1): void {
@@ -493,7 +612,8 @@ export class Gym {
     swapPositions(this.store, 'routine_exercises', this.d.routineItems.get(re.routine_id) ?? [], id, dir);
   }
 
-  removeRoutineExercise(id: string): void {
+  removeRoutineExercise(id: string, undoLabel?: string): void {
+    if (undoLabel) this.remember(undoLabel, [{ table: 'routine_exercises', id }]);
     this.store.remove('routine_exercises', id);
   }
 
@@ -539,17 +659,48 @@ export class Gym {
 
   // ---------------------------------------------------------------- settings
 
-  ensureSettings(): void {
+  ensureSettings(initial: Prefs = {}): void {
     if (this.store.all('user_settings').length) return;
     // id = user id: two devices creating settings at the same time end up with the same row
     const base = this.base();
-    this.store.put('user_settings', { ...base, id: this.userId() ?? base.id, weekly_goal: 2, gamification: true, height_cm: null, prefs: {} });
+    this.store.put('user_settings', { ...base, id: this.userId() ?? base.id, weekly_goal: 2, gamification: true, height_cm: null, prefs: { ...initial } });
   }
 
-  updateSettings(changes: Partial<{ weekly_goal: number; gamification: boolean; height_cm: number | null; prefs: Record<string, unknown> }>): void {
+  updateSettings(changes: Partial<{ weekly_goal: number; gamification: boolean; height_cm: number | null }>): void {
     this.ensureSettings();
     const s = this.store.all('user_settings')[0];
     if (s) this.store.patch('user_settings', s.id, changes);
+  }
+
+  updatePrefs(changes: Partial<Prefs>): void {
+    this.ensureSettings();
+    const s = this.store.all('user_settings')[0];
+    if (s) this.store.patch('user_settings', s.id, { prefs: { ...(s.prefs ?? {}), ...changes } });
+  }
+
+  /** New accounts get a starter library of exercises (never routines: the plan stays the user's choice). */
+  ensureStarterExercises(): number {
+    if (this.store.all('exercises').length) return 0;
+    const en = getLang() === 'en';
+    for (const c of STARTER_EXERCISES) {
+      const row: ExerciseRow = {
+        ...this.base(),
+        name: en ? c.en : c.de,
+        name_en: c.en,
+        hevy_template_id: null,
+        primary_muscle: c.primary,
+        secondary_muscles: c.secondary,
+        equipment: c.equipment,
+        tracking_type: c.tracking ?? 'weight_reps',
+        load_convention: c.equipment === 'dumbbell' ? 'per_hand' : 'total',
+        unit: 'kg',
+        increment: c.increment,
+        settings: {},
+        notes: null,
+      };
+      this.store.put('exercises', row);
+    }
+    return STARTER_EXERCISES.length;
   }
 }
 

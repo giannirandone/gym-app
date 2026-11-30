@@ -1,16 +1,9 @@
 import type { ExerciseMeta, SessionRecord } from './types';
 import { isWorkSet } from './units';
 
-export const MUSCLE_DE: Record<string, string> = {
-  chest: 'Brust', shoulders: 'Schultern', biceps: 'Bizeps', triceps: 'Trizeps', forearms: 'Unterarme',
-  lats: 'Latissimus', upper_back: 'Oberer Rücken', lower_back: 'Unterer Rücken', traps: 'Nacken',
-  abdominals: 'Bauch', quadriceps: 'Beinstrecker', hamstrings: 'Beinbeuger', glutes: 'Gesäß',
-  calves: 'Waden', adductors: 'Adduktoren', abductors: 'Abduktoren', neck: 'Hals', cardio: 'Cardio',
-  full_body: 'Ganzkörper', other: 'Sonstiges',
-};
-
 /** Muscles that matter most for an athletic, aesthetic look (default priorities). */
 export const PRIORITY_MUSCLES = ['shoulders', 'chest', 'lats', 'upper_back', 'biceps', 'triceps', 'quadriceps', 'hamstrings', 'calves'];
+export const DEFAULT_FOCUS = PRIORITY_MUSCLES;
 
 export function isHardSet(s: { kind: string; rir?: number | null }): boolean {
   return (s.kind === 'normal' || s.kind === 'failure') && (s.rir == null || s.rir <= 3);

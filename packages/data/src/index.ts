@@ -6,3 +6,5 @@ export * from './actions';
 export * from './format';
 export * from './ids';
 export * from './react';
+export * from './metrics';
+export * from './catalog';

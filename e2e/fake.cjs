@@ -21,7 +21,7 @@ function now() {
   return `${base}.${String(d.getMilliseconds()).padStart(3, '0')}${String(tick % 1000).padStart(3, '0')}+00:00`;
 }
 
-const TABLES = ['exercises', 'routines', 'routine_exercises', 'sessions', 'session_exercises', 'set_logs', 'carry_notes', 'exercise_pauses', 'absences', 'body_measurements', 'scheduled_sessions', 'user_settings'];
+const TABLES = ['exercises', 'routines', 'routine_exercises', 'sessions', 'session_exercises', 'set_logs', 'carry_notes', 'exercise_pauses', 'absences', 'metrics', 'goals', 'scheduled_sessions', 'user_settings'];
 const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 const log = [];
 
@@ -29,7 +29,7 @@ function seed() {
   if (!SEED) return;
   const doc = JSON.parse(fs.readFileSync(SEED, 'utf8'));
   const ts = now();
-  const base = () => ({ id: crypto.randomUUID(), user_id: null, created_at: ts, updated_at: ts, deleted_at: null });
+  const base = () => ({ id: crypto.randomUUID(), user_id: UID, created_at: ts, updated_at: ts, deleted_at: null });
   const ex = doc.ex.map((x) => {
     const r = { ...base(), name: x[1], name_en: x[2], hevy_template_id: x[0], primary_muscle: x[3], secondary_muscles: x[4], equipment: x[5], tracking_type: x[6], load_convention: 'total', unit: x[7], increment: x[8], settings: x[9], notes: null };
     db.exercises.set(r.id, r);
@@ -41,7 +41,7 @@ function seed() {
     return r.id;
   });
   for (const x of doc.re) {
-    const r = { ...base(), routine_id: rt[x[0]], exercise_id: ex[x[1]], position: x[2], superset_group: x[3], rep_min: x[4], rep_max: x[5], target_rir: null, rest_seconds: x[6], is_core: true, notes: x[7], dropset: x[8], targets: x[9].map((t) => ({ load: t[0], reps: t[1] })), targets_reason: x[10] };
+    const r = { ...base(), routine_id: rt[x[0]], exercise_id: ex[x[1]], position: x[2], superset_group: x[3], rep_min: x[4], rep_max: x[5], target_rir: null, rest_seconds: x[6], is_core: true, notes: x[7], dropset: x[8], targets: x[9].map((t) => ({ load: t[0], reps: t[1] })), targets_reason: x[10], targets_updated_at: null };
     db.routine_exercises.set(r.id, r);
   }
   const re = /^([nwdf])([0-9.]+|_)([kl])x([0-9]+|_)(?:r([0-9]+))?(?:d([0-9]+))?(?:m([0-9.]+))?$/;
@@ -60,6 +60,18 @@ function seed() {
         db.set_logs.set(r.id, r);
       });
     }
+  }
+  // synthetic body weight: 40 days, slowly falling with daily noise
+  for (let i = 40; i >= 0; i -= 1) {
+    if (i % 3 === 1) continue;
+    const day = new Date(Date.now() - i * 86400000);
+    const ymd = day.toISOString().slice(0, 10);
+    const r = { ...base(), kind: 'weight', local_date: ymd, measured_at: day.toISOString(), value: Math.round((80 - (40 - i) * 0.03 + Math.sin(i) * 0.4) * 10) / 10, unit: 'kg', source: 'app', meta: null };
+    db.metrics.set(r.id, r);
+  }
+  for (const [kind, value] of [['waist', 84], ['neck', 38]]) {
+    const r = { ...base(), kind, local_date: new Date().toISOString().slice(0, 10), measured_at: new Date().toISOString(), value, unit: 'cm', source: 'app', meta: null };
+    db.metrics.set(r.id, r);
   }
   if (doc.pause) {
     const p = doc.pause;
@@ -107,16 +119,7 @@ const api = http.createServer(async (req, res) => {
   if (p === '/auth/v1/signup') return json(res, 200, session());
   if (p === '/auth/v1/user') return json(res, 200, user());
   if (p === '/auth/v1/logout') return json(res, 204);
-  if (p === '/rest/v1/rpc/claim_import') {
-    let n = 0;
-    const ts = now();
-    for (const t of TABLES) for (const r of db[t].values()) if (r.user_id == null) {
-      r.user_id = UID;
-      r.updated_at = ts;
-      n++;
-    }
-    return json(res, 200, n);
-  }
+  if (p === '/functions/v1/signup') return json(res, 200, { ok: true });
   const m = p.match(/^\/rest\/v1\/(\w+)$/);
   if (m && db[m[1]]) {
     const table = db[m[1]];

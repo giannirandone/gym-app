@@ -1,34 +1,59 @@
-import type { Target, Unit } from '@gym/core';
+import { getLang, type Target, type Unit } from '@gym/core';
 
-const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const WD_LONG = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
-const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-const MON_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const NAMES = {
+  de: {
+    wd: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'],
+    wdLong: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+    mon: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+    monShort: ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
+    today: 'heute', yesterday: 'gestern', tomorrow: 'morgen', ago: (n: number) => `vor ${n} Tagen`, inDays: (n: number) => `in ${n} Tagen`, reps: 'Wdh.',
+  },
+  en: {
+    wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    wdLong: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    mon: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+    monShort: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    today: 'today', yesterday: 'yesterday', tomorrow: 'tomorrow', ago: (n: number) => `${n} days ago`, inDays: (n: number) => `in ${n} days`, reps: 'reps',
+  },
+};
 
+const L = () => NAMES[getLang()];
 const two = (n: number) => String(n).padStart(2, '0');
+const isDe = () => getLang() === 'de';
 
-/** "Mo, 30.11." */
+/** "Mo, 30.11." · "Mon, 30 Nov" */
 export function fmtDay(iso: string | Date): string {
   const d = new Date(iso);
-  return `${WD[d.getDay()]}, ${two(d.getDate())}.${two(d.getMonth() + 1)}.`;
+  return isDe() ? `${L().wd[d.getDay()]}, ${two(d.getDate())}.${two(d.getMonth() + 1)}.` : `${L().wd[d.getDay()]}, ${d.getDate()} ${L().monShort[d.getMonth()]}`;
 }
 
-/** "Montag, 30. November" */
+/** "Montag, 30. November" · "Monday, 30 November" */
 export function fmtDayLong(iso: string | Date): string {
   const d = new Date(iso);
-  return `${WD_LONG[d.getDay()]}, ${d.getDate()}. ${MON[d.getMonth()]}`;
+  return isDe() ? `${L().wdLong[d.getDay()]}, ${d.getDate()}. ${L().mon[d.getMonth()]}` : `${L().wdLong[d.getDay()]}, ${d.getDate()} ${L().mon[d.getMonth()]}`;
 }
 
-/** "30. Nov 2026" */
+/** "30. Nov 2026" · "30 Nov 2026" */
 export function fmtDate(iso: string | Date): string {
   const d = new Date(iso);
-  return `${d.getDate()}. ${MON_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+  return isDe() ? `${d.getDate()}. ${L().monShort[d.getMonth()]} ${d.getFullYear()}` : `${d.getDate()} ${L().monShort[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-/** "30.11." */
+/** "30.11." · "30/11" */
 export function fmtShortDate(iso: string | Date): string {
   const d = new Date(iso);
-  return `${two(d.getDate())}.${two(d.getMonth() + 1)}.`;
+  return isDe() ? `${two(d.getDate())}.${two(d.getMonth() + 1)}.` : `${d.getDate()}/${d.getMonth() + 1}`;
+}
+
+/** "November 2026" */
+export function fmtMonth(iso: string | Date): string {
+  const d = new Date(iso);
+  return `${L().mon[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** "Nov" */
+export function fmtMonthShort(iso: string | Date): string {
+  return L().monShort[new Date(iso).getMonth()]!;
 }
 
 /** "19:30" */
@@ -43,19 +68,19 @@ export function fmtRelativeDay(iso: string | Date, now: Date = new Date()): stri
   const a = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   const b = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const diff = Math.round((a - b) / 86400000);
-  if (diff === 0) return 'heute';
-  if (diff === -1) return 'gestern';
-  if (diff === 1) return 'morgen';
-  if (diff < 0) return `vor ${-diff} Tagen`;
-  return `in ${diff} Tagen`;
+  if (diff === 0) return L().today;
+  if (diff === -1) return L().yesterday;
+  if (diff === 1) return L().tomorrow;
+  if (diff < 0) return L().ago(-diff);
+  return L().inDays(diff);
 }
 
-/** German number: 22,5 */
+/** 22,5 (de) · 22.5 (en) */
 export function fmtNum(v: number | null | undefined, maxDecimals = 2): string {
   if (v == null || !Number.isFinite(v)) return '–';
   const f = 10 ** maxDecimals;
   const r = Math.round(v * f) / f;
-  return String(r).replace('.', ',');
+  return isDe() ? String(r).replace('.', ',') : String(r);
 }
 
 /** Parses "22,5" or "22.5"; empty → null */
@@ -75,7 +100,7 @@ export function fmtTarget(t: Target | null | undefined, unit: Unit): string {
   const load = t.load == null ? null : fmtLoad(t.load, unit);
   const reps = t.reps == null ? null : `${t.reps}`;
   if (load && reps) return `${load} × ${reps}`;
-  return load ?? (reps ? `${reps} Wdh.` : '–');
+  return load ?? (reps ? `${reps} ${L().reps}` : '–');
 }
 
 /** 75 → "1 h 15 min", 45 → "45 min" */
@@ -94,9 +119,6 @@ export function fmtClock(sec: number): string {
 
 export function fmtVolume(kg: number): string {
   if (kg >= 10000) return `${fmtNum(kg / 1000, 1)} t`;
-  return `${Math.round(kg).toLocaleString('de-DE')} kg`;
-}
-
-export function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
+  const r = Math.round(kg);
+  return `${isDe() ? r.toLocaleString('de-DE') : r.toLocaleString('en-US')} kg`;
 }

@@ -32,7 +32,17 @@ export type IconName =
   | 'search'
   | 'play'
   | 'info'
-  | 'warning';
+  | 'warning'
+  | 'target'
+  | 'medal'
+  | 'upload'
+  | 'gear'
+  | 'external'
+  | 'bolt'
+  | 'moon'
+  | 'undo'
+  | 'link'
+  | 'grid';
 
 const PATHS: Record<IconName, string> = {
   home: 'M3.5 11 12 4l8.5 7v8.5a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z',
@@ -66,9 +76,19 @@ const PATHS: Record<IconName, string> = {
   play: 'M7.5 5.5v13l11-6.5z',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5.5 M12 7.5h.01',
   warning: 'M12 4 2.8 19.5h18.4z M12 10v4.5 M12 17h.01',
+  target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z M12 12h.01',
+  medal: 'M8 3.5h3l1 4 M16 3.5h-3l-1 4 M12 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M12 12.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z',
+  upload: 'M12 15.5V4 M7.5 8.5 12 4l4.5 4.5 M4.5 15v4a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-4',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 13.5l1.6 1.2-2 3.4-1.9-.7a7 7 0 0 1-1.7 1l-.3 2h-4l-.3-2a7 7 0 0 1-1.7-1l-1.9.7-2-3.4 1.6-1.2a7 7 0 0 1 0-3l-1.6-1.2 2-3.4 1.9.7a7 7 0 0 1 1.7-1l.3-2h4l.3 2a7 7 0 0 1 1.7 1l1.9-.7 2 3.4-1.6 1.2a7 7 0 0 1 0 3z',
+  external: 'M14 4.5h5.5V10 M19.5 4.5 11 13 M17 13.5V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19V9.5A1.5 1.5 0 0 1 6 8h5.5',
+  bolt: 'M13 3 5 13.5h6.5L10.5 21 19 10.5h-6.5z',
+  moon: 'M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z',
+  undo: 'M9 14.5 4 9.5l5-5 M4 9.5h10.5a5.5 5.5 0 0 1 0 11H11',
+  link: 'M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.6 1.6 M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.6-1.6',
+  grid: 'M4.5 4.5h6v6h-6z M13.5 4.5h6v6h-6z M4.5 13.5h6v6h-6z M13.5 13.5h6v6h-6z',
 };
 
-const FILLED: Partial<Record<IconName, boolean>> = { starFilled: true, play: true };
+const FILLED: Partial<Record<IconName, boolean>> = { starFilled: true, play: true, bolt: false };
 
 export function Icon({ name, size = 22, color = C.text, strokeWidth = 2 }: { name: IconName; size?: number; color?: string; strokeWidth?: number }) {
   const filled = FILLED[name];

@@ -3,6 +3,9 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { kv, supabase } from './supabase';
+import { LANG, t } from './i18n';
+import { cancelReminder, scheduleReminder } from './notify';
+import { fmtTime } from '@gym/data';
 
 interface GymCtx {
   gym: Gym;
@@ -37,15 +40,13 @@ export function GymProvider({ session, children }: { session: Session; children:
     const { gym, sync } = value;
     let alive = true;
     (async () => {
-      // Imported Hevy history belongs to nobody until the first login claims it.
-      if (!gym.store.meta.claimed) {
-        const { data, error } = await supabase.rpc('claim_import');
-        if (!error) gym.store.setMeta('claimed', String(data ?? 0));
-        else if (!/fetch|network/i.test(error.message)) gym.store.setMeta('claimed', 'skipped');
-      }
       await sync.syncNow();
       if (!alive) return;
-      if (sync.state.status === 'idle') gym.ensureSettings();
+      if (sync.state.status === 'idle') {
+        gym.ensureSettings({ lang: LANG });
+        // new accounts start with a library of exercises (never with routines)
+        if (!gym.store.all('sessions').length) gym.ensureStarterExercises();
+      }
       sync.startRealtime();
     })();
     const interval = setInterval(() => sync.schedule(0), 120_000);
@@ -68,6 +69,22 @@ export function GymProvider({ session, children }: { session: Session; children:
   }, [value]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Reminder before the next planned session (Android), if switched on in the settings. */
+export function ReminderSync() {
+  const { d } = useGym();
+  const at = d.upcoming ? Date.parse(d.upcoming.planned_start) : null;
+  const min = d.prefs.reminderMin ?? 0;
+  const name = d.upcoming?.routine_id ? (d.routines.find((r) => r.id === d.upcoming!.routine_id)?.name ?? '') : '';
+  useEffect(() => {
+    if (!at || !min) {
+      void cancelReminder();
+      return;
+    }
+    void scheduleReminder(at - min * 60000, t('reminder.title', { time: fmtTime(new Date(at)) }), name || t('reminder.body'));
+  }, [at, min, name]);
+  return null;
 }
 
 export function useGym(): GymCtx & { d: Derived } {

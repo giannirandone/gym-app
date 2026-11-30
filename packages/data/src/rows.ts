@@ -1,4 +1,4 @@
-import type { DropsetRule, ExerciseFeedback, SessionSummary, SetKind, Target, TrackingType, Unit } from '@gym/core';
+import type { DropsetRule, ExerciseFeedback, GoalSpec, Lang, Phase, ScheduleDefaults, SessionSummary, SetKind, Sex, Target, TrackingType, Unit } from '@gym/core';
 
 /** Push order respects foreign keys: parents before children. */
 export const TABLES = [
@@ -11,7 +11,8 @@ export const TABLES = [
   'carry_notes',
   'exercise_pauses',
   'absences',
-  'body_measurements',
+  'metrics',
+  'goals',
   'scheduled_sessions',
   'user_settings',
 ] as const;
@@ -64,9 +65,11 @@ export interface RoutineExerciseRow extends BaseRow {
   dropset: DropsetRule | null;
   targets: Target[];
   targets_reason: string | null;
+  /** when targets were last set (engine, you or an import) */
+  targets_updated_at: string | null;
 }
 
-export type Illness = 'none' | 'mild' | 'severe';
+export type Illness = 'none' | 'sick' | 'mild' | 'severe';
 
 export interface Checkin {
   illness: Illness;
@@ -174,13 +177,25 @@ export interface AbsenceRow extends BaseRow {
   note: string | null;
 }
 
-export interface BodyMeasurementRow extends BaseRow {
-  measured_at: string;
+/** One measured value of any kind (weight, waist, sleep, ...). New kinds need no new table. */
+export interface MetricRow extends BaseRow {
+  kind: string;
   local_date: string;
-  weight_kg: number | null;
-  waist_cm: number | null;
-  body_fat_pct: number | null;
+  measured_at: string;
+  value: number;
+  unit: string | null;
+  /** 'app', 'import:<file>', 'health-connect', ... */
   source: string;
+  meta: Record<string, unknown> | null;
+}
+
+export interface GoalRow extends BaseRow {
+  kind: GoalSpec['kind'];
+  title: string | null;
+  params: GoalSpec;
+  target_date: string | null;
+  achieved_at: string | null;
+  archived: boolean;
 }
 
 export interface ScheduledSessionRow extends BaseRow {
@@ -191,11 +206,30 @@ export interface ScheduledSessionRow extends BaseRow {
   session_id: string | null;
 }
 
+export type ThemePref = 'system' | 'dark' | 'light';
+
+export interface Prefs {
+  theme?: ThemePref;
+  lang?: Lang;
+  phase?: Phase;
+  focusMuscles?: string[];
+  sex?: Sex;
+  birthYear?: number;
+  schedule?: ScheduleDefaults;
+  /** minutes before a planned session; 0 = off */
+  reminderMin?: number;
+  restAlerts?: boolean;
+  onboardingDone?: boolean;
+  tourDone?: boolean;
+  seenBadges?: string[];
+  [key: string]: unknown;
+}
+
 export interface UserSettingsRow extends BaseRow {
   weekly_goal: number;
   gamification: boolean;
   height_cm: number | null;
-  prefs: Record<string, unknown>;
+  prefs: Prefs;
 }
 
 export interface RowMap {
@@ -208,20 +242,16 @@ export interface RowMap {
   carry_notes: CarryNoteRow;
   exercise_pauses: ExercisePauseRow;
   absences: AbsenceRow;
-  body_measurements: BodyMeasurementRow;
+  metrics: MetricRow;
+  goals: GoalRow;
   scheduled_sessions: ScheduledSessionRow;
   user_settings: UserSettingsRow;
 }
 
 export type AnyRow = RowMap[TableName];
 
-export const ABSENCE_LABEL: Record<AbsenceType, string> = {
-  sick: 'Krank',
-  injury: 'Verletzt',
-  vacation: 'Urlaub',
-  travel: 'Unterwegs',
-  no_time: 'Keine Zeit',
-  other: 'Sonstiges',
-};
+export const ABSENCE_TYPES: AbsenceType[] = ['sick', 'injury', 'vacation', 'travel', 'no_time', 'other'];
 
-export const SKIP_REASONS = ['Gerät besetzt', 'Schmerz', 'Keine Zeit', 'Keine Energie', 'Bewusst ausgelassen'] as const;
+/** Codes for skipped exercises; the app translates them. Older entries hold free text. */
+export const SKIP_REASONS = ['busy', 'pain', 'no_time', 'no_energy', 'deliberate'] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number] | 'paused' | 'short';

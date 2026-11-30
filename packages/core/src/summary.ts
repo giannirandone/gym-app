@@ -1,8 +1,9 @@
-import type { Absence, ExerciseMeta, Performance, SessionRecord, SetRecord } from './types';
+import type { ExerciseMeta, Performance, SessionRecord, SetRecord } from './types';
 import { bestE1rm, computeBests, detectPr, type PrKind } from './records';
-import { daysSinceMuscle, MUSCLE_DE, PRIORITY_MUSCLES } from './volume';
+import { daysSinceMuscle, DEFAULT_FOCUS } from './volume';
 import { isWorkSet, toKg } from './units';
 import { weekKey } from './streak';
+import { muscleName, tr } from './i18n';
 
 export interface Recommendation {
   id: string;
@@ -18,12 +19,23 @@ export interface PrHit {
   set: SetRecord;
 }
 
+/** Objective place of this session among the recent sessions of the same routine. */
+export interface SessionRanking {
+  /** sessions compared, including this one */
+  of: number;
+  /** 1 = highest volume */
+  volumeRank: number;
+  /** minutes, average of the compared earlier sessions */
+  avgDurationMin: number | null;
+}
+
 export interface SessionSummary {
   durationMin: number | null;
   workSets: number;
   volumeKg: number;
   prs: PrHit[];
   previous: { date: string; volumeKg: number } | null;
+  ranking?: SessionRanking | null;
   recommendations: Recommendation[];
 }
 
@@ -42,17 +54,35 @@ function performancesOf(history: SessionRecord[], exerciseId: string): Performan
   return out; // newest first
 }
 
+const minutes = (s: SessionRecord) => (s.endedAt ? Math.round((Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 60000) : null);
+
+export function rankSession(session: SessionRecord, earlier: SessionRecord[], window = 10): SessionRanking | null {
+  if (!session.routineId) return null;
+  const same = earlier
+    .filter((h) => h.routineId === session.routineId && h.startedAt < session.startedAt)
+    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
+    .slice(0, window - 1);
+  if (!same.length) return null;
+  const mine = sessionVolumeKg(session.performances);
+  const vols = same.map((s) => sessionVolumeKg(s.performances));
+  const volumeRank = 1 + vols.filter((v) => v > mine).length;
+  const durs = same.map(minutes).filter((m): m is number => m != null && m > 0);
+  const avgDurationMin = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
+  return { of: same.length + 1, volumeRank, avgDurationMin };
+}
+
 export function summarizeSession(input: {
   session: SessionRecord;
   history: SessionRecord[];
   meta: Map<string, ExerciseMeta>;
   weeklyGoal: number;
   nowIso: string;
-  absences?: Absence[];
+  focus?: string[];
 }): SessionSummary {
   const { session, history, meta, weeklyGoal, nowIso } = input;
+  const focus = input.focus?.length ? input.focus : DEFAULT_FOCUS;
   const earlier = history.filter((h) => h.id !== session.id && h.startedAt < session.startedAt);
-  const durationMin = session.endedAt ? Math.round((new Date(session.endedAt).getTime() - new Date(session.startedAt).getTime()) / 60000) : null;
+  const durationMin = minutes(session);
   const workSets = session.performances.reduce((n, p) => n + p.sets.filter(isWorkSet).length, 0);
   const volumeKg = sessionVolumeKg(session.performances);
 
@@ -68,12 +98,12 @@ export function summarizeSession(input: {
     if (bestHit) prs.push(bestHit);
   }
 
-  // previous session of the same routine
   const prevSame = [...earlier].filter((h) => session.routineId && h.routineId === session.routineId).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0];
   const previous = prevSame ? { date: prevSame.startedAt, volumeKg: sessionVolumeKg(prevSame.performances) } : null;
+  const ranking = rankSession(session, earlier);
 
   const recs: Recommendation[] = [];
-  const name = (id: string) => meta.get(id)?.name ?? 'Übung';
+  const name = (id: string) => meta.get(id)?.name ?? tr('exercise.fallback');
 
   // pain
   for (const p of session.performances) {
@@ -81,37 +111,35 @@ export function summarizeSession(input: {
     const before = performancesOf(earlier, p.exerciseId)[0];
     const repeated = before?.feedback?.pain === 'clear' || before?.feedback?.pain === 'mild';
     if (repeated) {
-      recs.push({ id: `pain-repeat-${p.exerciseId}`, priority: 100, kind: 'training', title: `Schmerz bei ${name(p.exerciseId)} zum zweiten Mal`, why: 'In zwei Einheiten hintereinander gemeldet. Übung pausieren oder mit Claude eine Alternative besprechen?' });
+      recs.push({ id: `pain-repeat-${p.exerciseId}`, priority: 100, kind: 'training', title: tr('rec.painRepeat.title', { name: name(p.exerciseId) }), why: tr('rec.painRepeat.why') });
     } else if (p.feedback?.pain === 'clear') {
-      recs.push({ id: `pain-${p.exerciseId}`, priority: 60, kind: 'training', title: `Schmerz bei ${name(p.exerciseId)} notiert`, why: 'Nächstes Mal ohne Steigerung. Tritt er wieder auf, schlage ich eine Pause vor.' });
+      recs.push({ id: `pain-${p.exerciseId}`, priority: 60, kind: 'training', title: tr('rec.pain.title', { name: name(p.exerciseId) }), why: tr('rec.pain.why') });
     }
   }
 
-  // volume gaps (priority muscles)
+  // gaps in focus muscles: one that dropped out, one never trained
   const all = [...earlier, session];
   const gaps = daysSinceMuscle(all, meta, nowIso);
-  // one muscle that was trained before and dropped, one that was never trained
-  const dropped = PRIORITY_MUSCLES.filter((m) => (gaps.get(m) ?? -1) >= 21).sort((a, b) => gaps.get(b)! - gaps.get(a)!)[0];
-  const never = PRIORITY_MUSCLES.find((m) => !gaps.has(m));
+  const dropped = focus.filter((m) => (gaps.get(m) ?? -1) >= 21).sort((a, b) => gaps.get(b)! - gaps.get(a)!)[0];
+  const never = focus.find((m) => !gaps.has(m));
   for (const m of [dropped, never]) {
     if (!m) continue;
-    const label = MUSCLE_DE[m] ?? m;
     const d = gaps.get(m);
-    const title = d == null ? `${label}: bisher nie trainiert` : `${label}: seit ${Math.floor(d / 7)} Wochen ohne Satz`;
-    recs.push({ id: `gap-${m}`, priority: d == null ? 70 : 80, kind: 'training', title, why: 'Einer deiner Schwerpunkte für einen athletischen Look. Übung ergänzen? Die Auswahl entscheidest du, gern mit Claude.' });
+    const title = d == null ? tr('rec.gapNever.title', { muscle: muscleName(m) }) : tr('rec.gap.title', { muscle: muscleName(m), n: Math.floor(d / 7) });
+    recs.push({ id: `gap-${m}`, priority: d == null ? 70 : 80, kind: 'training', title, why: tr('rec.gap.why') });
   }
 
-  // stagnation
+  // stagnation (only for exercises done today)
   for (const p of session.performances) {
     const m = meta.get(p.exerciseId);
     if (!m || m.trackingType !== 'weight_reps') continue;
-    if (!p.sets.some(isWorkSet)) continue; // not done today: no verdict
+    if (!p.sets.some(isWorkSet)) continue;
     const series = [p, ...performancesOf(earlier, p.exerciseId)].map((x) => bestE1rm(x.sets)).filter((x): x is number => x != null);
     if (series.length < 4) continue;
     const recent = Math.max(...series.slice(0, 3));
     const before = Math.max(...series.slice(3));
     if (recent <= before + 1e-6) {
-      recs.push({ id: `stall-${p.exerciseId}`, priority: 50, kind: 'training', title: `${m.name} stagniert seit 3 Einheiten`, why: 'Kein höheres geschätztes 1RM. Optionen: anderer Wiederholungsbereich, Entlastungswoche oder Technik prüfen.' });
+      recs.push({ id: `stall-${p.exerciseId}`, priority: 50, kind: 'training', title: tr('rec.stall.title', { name: m.name }), why: tr('rec.stall.why') });
     }
   }
 
@@ -120,59 +148,57 @@ export function summarizeSession(input: {
   const thisWeek = all.filter((h) => weekKey(h.startedAt) === wk).length;
   if (thisWeek < weeklyGoal) {
     const left = weeklyGoal - thisWeek;
-    recs.push({ id: 'week-goal', priority: 40, kind: 'planning', title: `Noch ${left} ${left === 1 ? 'Einheit' : 'Einheiten'} bis zum Wochenziel`, why: `Ziel: ${weeklyGoal} pro Woche, diese Woche ${thisWeek}.` });
+    recs.push({ id: 'week-goal', priority: 40, kind: 'planning', title: tr('rec.week.title', { n: left }), why: tr('rec.week.why', { goal: weeklyGoal, done: thisWeek }) });
   } else {
-    recs.push({ id: 'week-goal-done', priority: 20, kind: 'planning', title: 'Wochenziel erreicht', why: `${thisWeek} von ${weeklyGoal} Einheiten diese Woche.` });
+    recs.push({ id: 'week-goal-done', priority: 20, kind: 'planning', title: tr('rec.weekDone.title'), why: tr('rec.weekDone.why', { goal: weeklyGoal, done: thisWeek }) });
   }
 
-  // long session
   if (durationMin != null && durationMin > 90) {
-    recs.push({ id: 'long-session', priority: 30, kind: 'planning', title: `Einheit dauerte ${durationMin} min`, why: 'Kurzversion fürs nächste Mal? Sie enthält nur die Kernübungen.' });
+    recs.push({ id: 'long-session', priority: 30, kind: 'planning', title: tr('rec.long.title', { n: durationMin }), why: tr('rec.long.why') });
   }
 
   recs.sort((a, b) => b.priority - a.priority);
-  return { durationMin, workSets, volumeKg, prs, previous, recommendations: recs.slice(0, 3) };
+  return { durationMin, workSets, volumeKg, prs, previous, ranking, recommendations: recs.slice(0, 3) };
 }
 
-/** Suggest the next session: after the recovery window, at your usual time for that kind of day. */
+export interface ScheduleDefaults {
+  /** "19:00" */
+  weekday: string;
+  /** "16:00" */
+  weekend: string;
+}
+
+export const DEFAULT_SCHEDULE: ScheduleDefaults = { weekday: '19:00', weekend: '16:00' };
+
+const parseHm = (s: string, fallback: number) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s ?? '');
+  return m ? Number(m[1]) + Number(m[2]) / 60 : fallback;
+};
+
+/** Suggest the next session: after the recovery window, at your standard time for that kind of day. */
 export function suggestNextSession(
-  starts: string[],
   lastEndIso: string,
   nowIso: string,
-  opts: { recoveryHours?: number } = {},
+  opts: { recoveryHours?: number; schedule?: ScheduleDefaults } = {},
 ): { start: string; alternatives: string[]; reason: string } {
   const recovery = opts.recoveryHours ?? 48;
-  const wk: number[] = [];
-  const we: number[] = [];
-  for (const s of starts) {
-    const d = new Date(s);
-    const h = d.getHours() + d.getMinutes() / 60;
-    (d.getDay() === 0 || d.getDay() === 6 ? we : wk).push(h);
-  }
-  const median = (a: number[], dflt: number) => {
-    if (!a.length) return dflt;
-    const s = [...a].sort((x, y) => x - y);
-    const m = s[Math.floor(s.length / 2)]!;
-    return Math.round(m * 2) / 2;
-  };
-  const wkHour = median(wk, 19);
-  const weHour = median(we, 14);
-  const earliest = Math.max(new Date(lastEndIso).getTime() + recovery * 3600000, new Date(nowIso).getTime() + 2 * 3600000);
+  const sch = opts.schedule ?? DEFAULT_SCHEDULE;
+  const wkHour = parseHm(sch.weekday, 19);
+  const weHour = parseHm(sch.weekend, 16);
+  const earliest = Math.max(new Date(lastEndIso).getTime() + recovery * 3600000, new Date(nowIso).getTime() + 1800000);
   const slotOn = (day: Date) => {
     const d = new Date(day);
     const h = d.getDay() === 0 || d.getDay() === 6 ? weHour : wkHour;
     d.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0);
     return d;
   };
-  let day = new Date(earliest);
-  let first = slotOn(day);
-  if (first.getTime() < earliest) { day = new Date(day.getTime() + 86400000); first = slotOn(day); }
+  let first = slotOn(new Date(earliest));
+  if (first.getTime() < earliest) first = slotOn(new Date(first.getTime() + 86400000));
   const alt1 = slotOn(new Date(first.getTime() + 86400000));
   const alt2 = slotOn(new Date(first.getTime() + 2 * 86400000));
-  const fmt = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
   return {
     start: first.toISOString(),
     alternatives: [alt1.toISOString(), alt2.toISOString()],
-    reason: `${recovery} h Erholung, dazu deine übliche Zeit: wochentags ${fmt(wkHour)}, am Wochenende ${fmt(weHour)} Uhr.`,
+    reason: tr('suggest.reason', { h: recovery, wk: sch.weekday, we: sch.weekend }),
   };
 }

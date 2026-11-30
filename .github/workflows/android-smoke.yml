@@ -76,7 +76,7 @@ jobs:
             adb logcat -d -v brief ReactNativeJS:V ReactNative:V AndroidRuntime:E *:S > logcat.txt || true
             echo "---- logcat ----"; tail -120 logcat.txt
             adb shell pidof de.giannirandone.gym && echo "APP RUNNING" || (echo "APP NOT RUNNING"; exit 1)
-            grep -q 'Anmelden' ui.xml && echo "LOGIN SCREEN OK" || (echo "LOGIN SCREEN MISSING"; exit 1)
+            grep -Eq 'Anmelden|Sign in' ui.xml && echo "LOGIN SCREEN OK" || (echo "LOGIN SCREEN MISSING"; exit 1)
 
       - uses: actions/upload-artifact@v4
         if: always()

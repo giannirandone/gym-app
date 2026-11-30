@@ -1,9 +1,11 @@
-import { MUSCLE_DE } from '@gym/core';
+import { muscleName } from '@gym/core';
+import { fmtNum } from '@gym/data';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Badge, Button, Card, Empty, Field, ListRow, Screen, Section, toast } from '@/components/ui';
 import { useGym } from '@/lib/gym';
+import { t } from '@/lib/i18n';
 import { C, S } from '@/lib/theme';
 
 export default function Exercises() {
@@ -19,30 +21,30 @@ export default function Exercises() {
     const list = d.exercises.filter((e) => !needle || e.name.toLowerCase().includes(needle) || (e.name_en ?? '').toLowerCase().includes(needle));
     const m = new Map<string, typeof list>();
     for (const e of list) {
-      const k = e.primary_muscle ? (MUSCLE_DE[e.primary_muscle] ?? e.primary_muscle) : 'Sonstiges';
+      const k = e.primary_muscle ? muscleName(e.primary_muscle) : muscleName('other');
       m.set(k, [...(m.get(k) ?? []), e]);
     }
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'de'));
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [d, q]);
 
   const choose = (exId: string, name: string) => {
     if (pick === 'session' && target) {
       gym.addExerciseToSession(target, exId);
-      toast(`${name} hinzugefügt`);
+      toast(t('exercises.added', { name }));
       router.back();
     } else if (pick === 'routine' && target) {
       gym.addRoutineExercise(target, exId);
-      toast(`${name} hinzugefügt`);
+      toast(t('exercises.added', { name }));
       router.back();
     } else router.push(`/exercise/${exId}`);
   };
 
   return (
     <Screen edges={[]}>
-      <Stack.Screen options={{ title: pick ? 'Übung wählen' : 'Übungen' }} />
-      <Field value={q} onChangeText={setQ} placeholder="Suchen" autoCorrect={false} />
-      <Button title="Neue Übung anlegen" icon="plus" variant="secondary" onPress={() => router.push(pick && target ? `/exercise-new?pick=${pick}&target=${target}` : '/exercise-new')} />
-      {!groups.length ? <Empty icon="search" text="Nichts gefunden. Leg die Übung neu an." /> : null}
+      <Stack.Screen options={{ title: pick ? t('exercises.pick') : t('titles.exercises') }} />
+      <Field value={q} onChangeText={setQ} placeholder={t('exercises.search')} autoCorrect={false} />
+      <Button title={t('exercises.new')} icon="plus" variant="secondary" onPress={() => router.push(pick && target ? `/exercise-new?pick=${pick}&target=${target}` : '/exercise-new')} />
+      {!groups.length ? <Empty icon="search" text={t('exercises.none')} /> : null}
       {groups.map(([muscle, list]) => (
         <Section key={muscle} title={muscle.toUpperCase()}>
           <Card style={{ paddingVertical: S.xs, gap: 0 }}>
@@ -50,8 +52,8 @@ export default function Exercises() {
               <View key={e.id} style={i ? { borderTopWidth: 1, borderTopColor: C.border } : null}>
                 <ListRow
                   title={e.name}
-                  subtitle={[e.unit, e.tracking_type === 'weight_reps' ? `Stufe ${String(e.increment).replace('.', ',')}` : 'ohne Gewicht'].join(' · ')}
-                  right={inRoutine.has(e.id) || inSession.has(e.id) ? <Badge label="schon drin" tone="good" /> : null}
+                  subtitle={[e.unit, e.tracking_type === 'weight_reps' ? t('exercises.step', { step: fmtNum(Number(e.increment)) }) : t('exercises.noLoad')].join(' · ')}
+                  right={inRoutine.has(e.id) || inSession.has(e.id) ? <Badge label={t('exercises.already')} tone="good" /> : null}
                   onPress={() => choose(e.id, e.name)}
                 />
               </View>

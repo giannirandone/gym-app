@@ -1,6 +1,10 @@
 import { Tabs } from 'expo-router/js-tabs';
+import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Icon, type IconName } from '@/components/icons';
+import { useGym } from '@/lib/gym';
+import { t } from '@/lib/i18n';
 import { C } from '@/lib/theme';
 
 const tab = (title: string, icon: IconName) => ({
@@ -9,6 +13,15 @@ const tab = (title: string, icon: IconName) => ({
 });
 
 export default function TabsLayout() {
+  const { d } = useGym();
+  const router = useRouter();
+  const needsOnboarding = !!d.settings && !d.prefs.onboardingDone;
+
+  // first start of an account: short introduction, skippable
+  useEffect(() => {
+    if (needsOnboarding) router.push('/onboarding');
+  }, [needsOnboarding, router]);
+
   return (
     <Tabs
       screenOptions={{
@@ -20,11 +33,11 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: C.bg },
       }}
     >
-      <Tabs.Screen name="index" options={tab('Heute', 'home')} />
-      <Tabs.Screen name="history" options={tab('Verlauf', 'history')} />
-      <Tabs.Screen name="progress" options={tab('Fortschritt', 'chart')} />
-      <Tabs.Screen name="body" options={tab('Körper', 'body')} />
-      <Tabs.Screen name="more" options={tab('Mehr', 'more')} />
+      <Tabs.Screen name="index" options={tab(t('tabs.today'), 'home')} />
+      <Tabs.Screen name="history" options={tab(t('tabs.history'), 'history')} />
+      <Tabs.Screen name="analysis" options={tab(t('tabs.analysis'), 'chart')} />
+      <Tabs.Screen name="body" options={tab(t('tabs.body'), 'body')} />
+      <Tabs.Screen name="more" options={tab(t('tabs.more'), 'more')} />
     </Tabs>
   );
 }

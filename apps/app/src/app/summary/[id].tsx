@@ -1,15 +1,16 @@
-import { fmtDay, fmtDayLong, fmtMinutes, fmtNum, fmtTime, fmtVolume, plural } from '@gym/data';
+import { fmtDay, fmtDayLong, fmtMinutes, fmtNum, fmtTime, fmtVolume } from '@gym/data';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Icon } from '@/components/icons';
+import { AppointmentSheet } from '@/components/AppointmentSheet';
 import { Badge, Button, Card, Chip, Field, Row, Screen, Section, T, toast } from '@/components/ui';
+import { t } from '@/lib/i18n';
 import { compactTargets } from '@/lib/fmt';
 import { useGym } from '@/lib/gym';
 import { goHome } from '@/lib/nav';
 import { C, S } from '@/lib/theme';
 
-const PR_LABEL = { load: 'Gewicht', e1rm: '1RM', reps: 'Wdh.' } as const;
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -29,16 +30,17 @@ export default function Summary() {
   const [notes, setNotes] = useState(session?.notes ?? '');
   const [slot, setSlot] = useState<string | null>(session?.summary?.suggestion?.start ?? null);
   const [planned, setPlanned] = useState(false);
+  const [editSlot, setEditSlot] = useState(false);
 
   if (!session) {
     return (
-      <Screen title="Nicht gefunden">
-        <Button title="Zur Übersicht" onPress={() => router.replace('/')} />
+      <Screen title={t('session.notFound')}>
+        <Button title={t('session.toOverview')} onPress={() => router.replace('/')} />
       </Screen>
     );
   }
   const sum = session.summary;
-  const name = (exId: string) => d.exerciseById.get(exId)?.name ?? 'Übung';
+  const name = (exId: string) => d.exerciseById.get(exId)?.name ?? t('exercise.fallback');
   const unitOf = (exId: string) => d.exerciseById.get(exId)?.unit ?? 'kg';
   const done = () => {
     gym.updateSession(session.id, { rating, notes: notes.trim() || null });
@@ -47,21 +49,23 @@ export default function Summary() {
   const diff = sum?.previous && sum.previous.volumeKg > 0 ? Math.round(((sum.volumeKg - sum.previous.volumeKg) / sum.previous.volumeKg) * 100) : null;
 
   return (
-    <Screen title="Training erledigt" subtitle={`${session.title} · ${fmtDayLong(session.started_at)}`} edges={['top', 'bottom']}>
+    <Screen title={t('summary.title')} subtitle={`${session.title} · ${fmtDayLong(session.started_at)}`} edges={['top', 'bottom']}>
       <Row wrap gap={S.sm}>
-        <Stat label="DAUER" value={fmtMinutes(sum?.durationMin)} />
-        <Stat label="ARBEITSSÄTZE" value={String(sum?.workSets ?? 0)} />
-        <Stat label="VOLUMEN" value={fmtVolume(sum?.volumeKg ?? 0)} />
-        <Stat label="REKORDE" value={String(sum?.prs.length ?? 0)} />
+        <Stat label={t('summary.duration')} value={fmtMinutes(sum?.durationMin)} />
+        <Stat label={t('summary.workSets')} value={String(sum?.workSets ?? 0)} />
+        <Stat label={t('summary.volume')} value={fmtVolume(sum?.volumeKg ?? 0)} />
+        <Stat label={t('summary.records')} value={String(sum?.prs.length ?? 0)} />
       </Row>
-      {diff != null ? (
+      {diff != null ? <T v="dim">{diff >= 0 ? t('summary.more', { pct: diff, name: session.title }) : t('summary.less', { pct: -diff, name: session.title })}</T> : null}
+      {sum?.ranking ? (
         <T v="dim">
-          {diff >= 0 ? `${diff} % mehr` : `${-diff} % weniger`} Volumen als beim letzten {session.title}.
+          {sum.ranking.volumeRank === 1 ? t('summary.rankFirst', { of: sum.ranking.of }) : t('analysis.lastRank', { rank: sum.ranking.volumeRank, of: sum.ranking.of })}
+          {sum.ranking.avgDurationMin != null && sum.durationMin != null ? ` ${t('summary.durationVs', { avg: fmtMinutes(sum.ranking.avgDurationMin) })}` : ''}
         </T>
       ) : null}
 
       {sum?.prs.length ? (
-        <Section title="NEUE REKORDE">
+        <Section title={t('summary.newRecords')}>
           {sum.prs.map((p, i) => (
             <Card key={i} tone="warn" style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <Icon name="trophy" size={26} color={C.warn} />
@@ -74,7 +78,7 @@ export default function Summary() {
               </View>
               <Row gap={4}>
                 {p.kinds.map((k) => (
-                  <Badge key={k} label={PR_LABEL[k]} tone="warn" />
+                  <Badge key={k} label={t(`pr.${k}`)} tone="warn" />
                 ))}
               </Row>
             </Card>
@@ -83,7 +87,7 @@ export default function Summary() {
       ) : null}
 
       {sum?.next.length ? (
-        <Section title="NÄCHSTES MAL">
+        <Section title={t('summary.nextTime')}>
           <Card style={{ gap: S.md }}>
             {sum.next.map((n) => (
               <View key={n.exerciseId} style={{ gap: 2 }}>
@@ -101,7 +105,7 @@ export default function Summary() {
       ) : null}
 
       {sum?.recommendations.length ? (
-        <Section title="EMPFEHLUNGEN">
+        <Section title={t('summary.recs')}>
           {sum.recommendations.map((r) => (
             <Card key={r.id} style={{ borderLeftWidth: 3, borderLeftColor: r.priority >= 60 ? C.warn : C.blue }}>
               <T v="h3">{r.title}</T>
@@ -112,44 +116,57 @@ export default function Summary() {
       ) : null}
 
       {sum?.suggestion ? (
-        <Section title="NÄCHSTES TRAINING">
+        <Section title={t('summary.nextSession')}>
           <Card>
             <T v="small">{sum.suggestion.reason}</T>
             <Row wrap>
               {[sum.suggestion.start, ...sum.suggestion.alternatives].map((s) => (
                 <Chip key={s} label={`${fmtDay(s)} ${fmtTime(s)}`} selected={slot === s} onPress={() => setSlot(s)} icon="calendar" />
               ))}
+              <Chip label={t('summary.otherTime')} icon="edit" onPress={() => setEditSlot(true)} />
             </Row>
             <Button
-              title={planned ? 'Eingeplant' : 'Termin übernehmen'}
+              title={planned ? t('summary.planned') : t('summary.takeSlot')}
               icon="check"
               variant={planned ? 'secondary' : 'primary'}
               disabled={!slot || planned}
               onPress={() => {
                 if (!slot) return;
-                gym.scheduleSession(slot, session.routine_id);
+                gym.scheduleSession(slot, session.routine_id, sum.durationMin);
                 setPlanned(true);
-                toast(`Eingeplant: ${fmtDay(slot)} ${fmtTime(slot)} Uhr`);
+                toast(t('appt.saved', { when: `${fmtDay(slot)} ${fmtTime(slot)}` }));
               }}
             />
           </Card>
+          <AppointmentSheet
+            visible={editSlot}
+            onClose={() => {
+              setEditSlot(false);
+              if (d.upcoming) setPlanned(true);
+            }}
+            startIso={slot}
+            scheduledId={null}
+            routineId={d.nextRoutine?.id ?? session.routine_id}
+            routineName={d.nextRoutine?.name ?? session.title}
+            durationMin={sum.durationMin ?? 60}
+          />
         </Section>
       ) : null}
 
-      <Section title="WIE WAR’S? (OPTIONAL)">
+      <Section title={t('summary.how')}>
         <Row gap={S.xs}>
           {[1, 2, 3, 4, 5].map((n) => (
-            <Pressable key={n} onPress={() => setRating(rating === n ? null : n)} hitSlop={6} style={{ padding: 6 }} accessibilityLabel={`${n} Sterne`}>
+            <Pressable key={n} onPress={() => setRating(rating === n ? null : n)} hitSlop={6} style={{ padding: 6 }} accessibilityLabel={t('summary.rate', { n })}>
               <Icon name={rating != null && n <= rating ? 'starFilled' : 'star'} size={32} color={rating != null && n <= rating ? C.warn : C.faint} />
             </Pressable>
           ))}
         </Row>
-        <Field value={notes} onChangeText={setNotes} placeholder="Notiz zum Training" multiline />
+        <Field value={notes} onChangeText={setNotes} placeholder={t('summary.notePh')} multiline />
       </Section>
 
-      <Button title="Fertig" big onPress={done} style={{ marginTop: S.md }} />
+      <Button title={t('summary.done')} big onPress={done} style={{ marginTop: S.md }} />
       <T v="small" center>
-        {plural(sum?.next.length ?? 0, 'Ziel', 'Ziele')} für das nächste Training aktualisiert.
+        {t('summary.updated', { count: sum?.next.length ?? 0 })}
       </T>
     </Screen>
   );

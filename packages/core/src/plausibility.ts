@@ -1,4 +1,5 @@
 import { isOnGrid, roundToGrid } from './units';
+import { num, tr } from './i18n';
 
 export interface PlausibilityWarning {
   message: string;
@@ -10,7 +11,7 @@ export interface PlausibilityWarning {
  * Returns null when the value looks fine.
  */
 export function checkLoad(value: number, lastValue: number | null, increment: number): PlausibilityWarning | null {
-  if (!(value >= 0)) return { message: 'Ungültiges Gewicht.', suggestion: null };
+  if (!(value >= 0)) return { message: tr('pl.invalid'), suggestion: null };
   if (lastValue != null && lastValue > 0) {
     const change = Math.abs(value - lastValue) / lastValue;
     if (change > 0.4) {
@@ -25,13 +26,13 @@ export function checkLoad(value: number, lastValue: number | null, increment: nu
         }
       }
       return {
-        message: `${Math.round(change * 100)} % anders als letztes Mal (${String(lastValue).replace('.', ',')}). Stimmt das?`,
+        message: tr('pl.change', { pct: Math.round(change * 100), last: num(lastValue, 2) }),
         suggestion,
       };
     }
   }
   if (!isOnGrid(value, increment)) {
-    return { message: `Passt nicht zur Gewichtsstufe (${String(increment).replace('.', ',')}).`, suggestion: roundToGrid(value, increment) };
+    return { message: tr('pl.grid', { inc: num(increment, 2) }), suggestion: roundToGrid(value, increment) };
   }
   return null;
 }

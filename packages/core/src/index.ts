@@ -1,4 +1,5 @@
 export * from './types';
+export * from './i18n';
 export * from './units';
 export * from './records';
 export * from './progression';
@@ -8,3 +9,9 @@ export * from './plausibility';
 export * from './volume';
 export * from './summary';
 export * from './streak';
+export * from './body';
+export * from './analysis';
+export * from './badges';
+export * from './goals';
+export * from './timing';
+export * from './refs';

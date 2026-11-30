@@ -1,152 +1,241 @@
-import { fmtDay, fmtNum, fmtShortDate, localDate } from '@gym/data';
+import { FFMI_MEDIAN_YOUNG, ffmi, navyBodyFat, RATE_RANGE, waistToHeight } from '@gym/core';
+import { fmtDay, fmtNum, fmtShortDate, latestMetric, localDate, metricDef, metricTrend, METRICS, parseNum, type MetricRow } from '@gym/data';
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { View } from 'react-native';
-import { LineChart } from '@/components/charts';
+import { Pressable, Text, View } from 'react-native';
+import { LineChart, PERIODS, type PeriodKey } from '@/components/charts';
 import { DayPicker } from '@/components/DayPicker';
-import { NumberStepper } from '@/components/SetEditor';
-import { Button, Card, Chip, Empty, IconButton, Row, Screen, Section, T, toast } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { Button, Card, Chip, Field, IconButton, ListRow, Row, Screen, Sheet, T, toast } from '@/components/ui';
 import { useGym } from '@/lib/gym';
+import { t } from '@/lib/i18n';
+import { metricLabel } from '@/lib/insights';
 import { C, S } from '@/lib/theme';
 
-type Range = 30 | 90 | 365 | 0;
-
-function movingAvg(points: { x: number; y: number }[], days = 7): { x: number; y: number }[] {
-  return points.map((p) => {
-    const win = points.filter((q) => q.x <= p.x && q.x > p.x - days * 86400000);
-    return { x: p.x, y: win.reduce((s, q) => s + q.y, 0) / win.length };
-  });
-}
-
-function delta(points: { x: number; y: number }[], days: number): number | null {
-  if (points.length < 2) return null;
-  const last = points[points.length - 1]!;
-  const ref = [...points].reverse().find((p) => p.x <= last.x - days * 86400000);
-  return ref ? last.y - ref.y : null;
-}
+const OTHER = METRICS.filter((m) => m.category === 'body' && !['weight', 'waist'].includes(m.kind)).map((m) => m.kind);
 
 export default function Body() {
-  const { d, gym } = useGym();
-  const today = localDate();
-  const lastWeight = [...d.body].reverse().find((b) => b.weight_kg != null)?.weight_kg ?? null;
-  const lastWaist = [...d.body].reverse().find((b) => b.waist_cm != null)?.waist_cm ?? null;
-  const [date, setDate] = useState(today);
-  const [weight, setWeight] = useState<number | null>(lastWeight != null ? Number(lastWeight) : null);
-  const [waist, setWaist] = useState<number | null>(null);
-  const [range, setRange] = useState<Range>(90);
+  const { d } = useGym();
+  const router = useRouter();
+  const [sheet, setSheet] = useState<string | null>(null);
+  const height = d.settings?.height_cm ?? null;
+  const sex = d.prefs.sex ?? null;
+  const waist = latestMetric(d, 'waist');
+  const neck = latestMetric(d, 'neck');
+  const hip = latestMetric(d, 'hip');
+  const weightNow = d.weightTrend[d.weightTrend.length - 1]?.trend ?? null;
+  const bf = sex && height && waist && neck ? navyBodyFat(sex, height, Number(waist.value), Number(neck.value), hip ? Number(hip.value) : null) : null;
+  const whtr = waist && height ? waistToHeight(Number(waist.value), height) : null;
+  const ffmiVal = bf != null && weightNow != null && height ? ffmi(weightNow, bf, height) : null;
+  const missing = [!height ? t('body.missingHeight') : null, !sex ? t('body.missingSex') : null, !waist ? metricLabel('waist') : null, !neck ? metricLabel('neck') : null, sex === 'f' && !hip ? metricLabel('hip') : null].filter(Boolean);
 
-  const from = range ? Date.now() - range * 86400000 : 0;
-  const wPts = useMemo(() => d.body.filter((b) => b.weight_kg != null).map((b) => ({ x: Date.parse(b.measured_at), y: Number(b.weight_kg) })), [d.body]);
-  const cPts = useMemo(() => d.body.filter((b) => b.waist_cm != null).map((b) => ({ x: Date.parse(b.measured_at), y: Number(b.waist_cm) })), [d.body]);
-  const wShown = wPts.filter((p) => p.x >= from);
-  const cShown = cPts.filter((p) => p.x >= from);
-  const d30 = delta(wPts, 30);
-  const c30 = delta(cPts, 30);
+  const sleep = d.metrics.get('sleep_hours') ?? [];
+  const since14 = localDate(new Date(Date.now() - 14 * 86400000));
+  const sleep14 = sleep.filter((m) => m.local_date >= since14);
+  const sleepAvg = sleep14.length ? sleep14.reduce((a, m) => a + Number(m.value), 0) / sleep14.length : null;
+
+  return (
+    <Screen title={t('body.title')} subtitle={t('body.subtitle')}>
+      <TrendCard kind="weight" onAdd={() => setSheet('weight')} rateNote />
+      <TrendCard kind="waist" onAdd={() => setSheet('waist')} compact />
+
+      <Card>
+        <T v="label">{t('body.estimates')}</T>
+        {whtr != null ? (
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T>{t('body.whtr')}</T>
+            <T style={{ fontWeight: '800' }} color={whtr < 0.5 ? C.good : C.warn}>
+              {fmtNum(whtr, 2)}
+            </T>
+          </Row>
+        ) : null}
+        {bf != null ? (
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T>{t('body.bf')}</T>
+            <T style={{ fontWeight: '800' }}>
+              {fmtNum(Math.max(2, bf - 4), 0)}–{fmtNum(bf + 4, 0)} %
+            </T>
+          </Row>
+        ) : null}
+        {ffmiVal != null && sex ? (
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T>{t('body.ffmi')}</T>
+            <T style={{ fontWeight: '800' }}>
+              {fmtNum(ffmiVal, 1)} <Text style={{ color: C.dim, fontWeight: '500' }}>({t('body.median', { v: fmtNum(FFMI_MEDIAN_YOUNG[sex], 1) })})</Text>
+            </T>
+          </Row>
+        ) : null}
+        <T v="small">{t('body.estimatesHow')}</T>
+        {missing.length ? (
+          <>
+            <T v="small" color={C.warn}>
+              {t('body.missing', { list: missing.join(', ') })}
+            </T>
+            <Row wrap>
+              {!height || !sex ? <Button title={t('body.toSettings')} variant="secondary" onPress={() => router.push('/settings')} /> : null}
+              {!neck ? <Button title={t('body.addNeck')} variant="secondary" onPress={() => setSheet('neck')} /> : null}
+              {sex === 'f' && !hip ? <Button title={t('body.addHip')} variant="secondary" onPress={() => setSheet('hip')} /> : null}
+            </Row>
+          </>
+        ) : null}
+      </Card>
+
+      <Card>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <Row gap={S.sm}>
+            <Icon name="moon" size={18} color={C.blue} />
+            <T v="label">{t('body.sleep')}</T>
+          </Row>
+          <Pressable onPress={() => setSheet('sleep_hours')} hitSlop={8}>
+            <T v="small" color={C.accentText}>
+              + {t('body.add')}
+            </T>
+          </Pressable>
+        </Row>
+        {sleepAvg != null ? <T>{t('body.sleepAvg', { h: fmtNum(sleepAvg, 1), n: sleep14.length })}</T> : <T v="small">{t('body.sleepNone')}</T>}
+      </Card>
+
+      <Card>
+        <T v="label">{t('body.more')}</T>
+        {OTHER.map((k) => {
+          const last = latestMetric(d, k);
+          return <ListRow key={k} title={metricLabel(k)} subtitle={last ? `${fmtNum(Number(last.value), 1)} ${metricDef(k).unit} · ${fmtDay(last.local_date + 'T12:00:00')}` : t('body.noValue')} onPress={() => setSheet(k)} />;
+        })}
+      </Card>
+
+      <Card onPress={() => router.push('/import')}>
+        <Row gap={S.sm}>
+          <Icon name="upload" size={20} color={C.accent} />
+          <T v="h3" style={{ flex: 1 }}>
+            {t('body.import')}
+          </T>
+          <Icon name="right" size={18} color={C.faint} />
+        </Row>
+        <T v="small">{t('body.importHint')}</T>
+      </Card>
+
+      <MetricSheet kind={sheet} onClose={() => setSheet(null)} />
+    </Screen>
+  );
+}
+
+function TrendCard({ kind, onAdd, compact, rateNote }: { kind: string; onAdd: () => void; compact?: boolean; rateNote?: boolean }) {
+  const { d } = useGym();
+  const [period, setPeriod] = useState<PeriodKey>('3m');
+  const def = metricDef(kind);
+  const series = useMemo(() => metricTrend(d, kind), [d, kind]);
+  const days = PERIODS.find((p) => p.key === period)!.days;
+  const from = localDate(new Date(Date.now() - days * 86400000));
+  const shown = series.filter((p) => p.date >= from);
+  const last = series[series.length - 1];
+  const rate = kind === 'weight' ? d.weightRate : null;
+  const phase = d.prefs.phase;
+
+  return (
+    <Card>
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ gap: 2 }}>
+          <T v="label">{metricLabel(kind)}</T>
+          {last ? (
+            <Row gap={6} style={{ alignItems: 'baseline' }}>
+              <Text style={{ color: C.text, fontSize: compact ? 24 : 32, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{fmtNum(last.trend, def.decimals)}</Text>
+              <T v="dim">{def.unit}</T>
+            </Row>
+          ) : (
+            <T v="dim">{t('body.noValue')}</T>
+          )}
+          {last ? <T v="small">{t('body.trendHint', { raw: fmtNum(last.value, def.decimals), date: fmtDay(last.date + 'T12:00:00') })}</T> : null}
+        </View>
+        <IconButton name="plus" label={t('body.add')} onPress={onAdd} bg={C.accentSoft} color={C.accent} />
+      </Row>
+      {rateNote && rate ? (
+        <T v="small" color={C.text}>
+          {t('body.rate', { rate: `${rate.perWeek > 0 ? '+' : ''}${fmtNum(rate.perWeek, 2)}`, pct: `${rate.pctPerWeek > 0 ? '+' : ''}${fmtNum(rate.pctPerWeek, 2)}` })}
+          {phase && phase !== 'maintain' ? ` ${t('body.rateTarget', { lo: fmtNum(RATE_RANGE[phase][0], 2), hi: fmtNum(RATE_RANGE[phase][1], 2), dir: phase === 'bulk' ? '+' : '−' })}` : ''}
+        </T>
+      ) : null}
+      {shown.length >= 2 ? (
+        <>
+          <LineChart
+            height={compact ? 130 : 180}
+            series={[
+              { points: shown.map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: p.value })), color: C.faint, dots: true, strokeWidth: 0 },
+              { points: shown.map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: p.trend })), color: C.accent, strokeWidth: 3 },
+            ]}
+            yFmt={(v) => fmtNum(v, def.decimals)}
+            xFmt={(x) => fmtShortDate(new Date(x))}
+          />
+          <Row wrap gap={6}>
+            {PERIODS.map((p) => (
+              <Chip key={p.key} label={t(`period.${p.key}`)} selected={p.key === period} onPress={() => setPeriod(p.key)} />
+            ))}
+          </Row>
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
+function MetricSheet({ kind, onClose }: { kind: string | null; onClose: () => void }) {
+  const { d, gym } = useGym();
+  const [value, setValue] = useState('');
+  const [date, setDate] = useState(localDate());
+  const [quality, setQuality] = useState<number | null>(null);
+  const def = kind ? metricDef(kind) : null;
+  const recent: MetricRow[] = kind ? [...(d.metrics.get(kind) ?? [])].reverse().slice(0, 6) : [];
 
   const save = () => {
-    if (weight == null && waist == null) return;
-    gym.addMeasurement({ date, weightKg: weight, waistCm: waist });
-    toast('Gespeichert');
-    setWaist(null);
+    if (!kind || !def) return;
+    const v = parseNum(value);
+    if (v == null || v < def.min || v > def.max) {
+      toast(t('body.invalid', { min: def.min, max: def.max }));
+      return;
+    }
+    gym.addMetric(kind, date, v);
+    if (kind === 'sleep_hours' && quality != null) gym.addMetric('sleep_quality', date, quality);
+    toast(t('body.saved'));
+    setValue('');
+    setQuality(null);
+    onClose();
   };
 
   return (
-    <Screen title="Körper">
-      <Card style={{ gap: S.md }}>
-        <DayPicker value={date} onChange={setDate} maxDate={today} />
-        <NumberStepper label="Gewicht" suffix="kg" value={weight} step={0.1} decimals={1} onChange={setWeight} />
-        <NumberStepper label="Taillenumfang (optional)" suffix={lastWaist != null ? `cm · zuletzt ${fmtNum(Number(lastWaist), 1)}` : 'cm, auf Nabelhöhe'} value={waist} step={0.5} decimals={1} onChange={setWaist} />
-        <Button title="Speichern" icon="check" onPress={save} disabled={weight == null && waist == null} />
-        <T v="small">Am besten morgens nach dem Aufstehen, immer gleich. Ein Eintrag pro Tag, Werte werden zusammengeführt.</T>
-      </Card>
-
-      <Row wrap>
-        <Chip label="30 Tage" selected={range === 30} onPress={() => setRange(30)} />
-        <Chip label="90 Tage" selected={range === 90} onPress={() => setRange(90)} />
-        <Chip label="1 Jahr" selected={range === 365} onPress={() => setRange(365)} />
-        <Chip label="Alles" selected={range === 0} onPress={() => setRange(0)} />
-      </Row>
-
-      <Section title="GEWICHT">
-        <Card>
-          {wShown.length ? (
+    <Sheet visible={!!kind} onClose={onClose} title={kind ? metricLabel(kind) : ''} footer={<Button title={t('ui.save')} onPress={save} big />}>
+      {def ? (
+        <>
+          <Field label={`${metricLabel(def.kind)}${def.unit ? ` (${def.unit})` : ''}`} value={value} onChangeText={setValue} keyboardType="decimal-pad" autoFocus placeholder={recent[0] ? fmtNum(Number(recent[0].value), def.decimals) : ''} />
+          {kind === 'sleep_hours' ? (
             <>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <T v="h2">{fmtNum(wPts[wPts.length - 1]!.y, 1)} kg</T>
-                {d30 != null ? (
-                  <T v="dim">
-                    {d30 > 0 ? '+' : ''}
-                    {fmtNum(d30, 1)} kg in 30 Tagen
-                  </T>
-                ) : null}
+              <T v="label">{t('body.sleepQuality')}</T>
+              <Row wrap>
+                {[1, 2, 3, 4, 5].map((q) => (
+                  <Chip key={q} label={String(q)} selected={quality === q} onPress={() => setQuality(quality === q ? null : q)} />
+                ))}
               </Row>
-              <LineChart
-                series={[
-                  { points: wShown, color: C.blue + '99', dots: wShown.length < 60, strokeWidth: 1.5 },
-                  { points: movingAvg(wShown), color: C.accent, strokeWidth: 3 },
-                ]}
-                yFmt={(v) => fmtNum(v, 1)}
-                xFmt={(x) => fmtShortDate(new Date(x))}
+            </>
+          ) : null}
+          <DayPicker label={t('body.date')} value={date} onChange={setDate} maxDate={localDate()} />
+          {kind === 'neck' ? <T v="small">{t('body.neckHow')}</T> : null}
+          {kind === 'waist' ? <T v="small">{t('body.waistHow')}</T> : null}
+          {recent.length ? <T v="label">{t('body.recent')}</T> : null}
+          {recent.map((m) => (
+            <Row key={m.id} style={{ justifyContent: 'space-between' }}>
+              <T>
+                {fmtDay(m.local_date + 'T12:00:00')} · {fmtNum(Number(m.value), def.decimals)} {def.unit}
+                {m.source !== 'app' ? <Text style={{ color: C.faint }}> · {t('body.imported')}</Text> : null}
+              </T>
+              <IconButton
+                name="trash"
+                label={t('ui.delete')}
+                onPress={() => {
+                  gym.deleteMetric(m.id, 'metric');
+                  toast(t('body.deleted'), { label: t('ui.undo'), onPress: () => gym.undo() });
+                }}
               />
-              <T v="small">Orange: Durchschnitt der letzten 7 Tage. Tagesschwankungen sind normal.</T>
-            </>
-          ) : (
-            <Empty icon="body" text="Noch keine Werte im Zeitraum." />
-          )}
-        </Card>
-      </Section>
-
-      <Section title="TAILLE">
-        <Card>
-          {cShown.length ? (
-            <>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <T v="h2">{fmtNum(cPts[cPts.length - 1]!.y, 1)} cm</T>
-                {c30 != null ? (
-                  <T v="dim">
-                    {c30 > 0 ? '+' : ''}
-                    {fmtNum(c30, 1)} cm in 30 Tagen
-                  </T>
-                ) : null}
-              </Row>
-              <LineChart series={[{ points: cShown, color: C.good, dots: true }]} yFmt={(v) => fmtNum(v, 1)} xFmt={(x) => fmtShortDate(new Date(x))} />
-              <T v="small">Taille sinkt und Gewicht bleibt? Dann baust du wahrscheinlich Fett ab und Muskeln auf.</T>
-            </>
-          ) : (
-            <Empty icon="body" text="Miss einmal pro Woche, dann wird es aussagekräftig." />
-          )}
-        </Card>
-      </Section>
-
-      {d.body.length ? (
-        <Section title="EINTRÄGE">
-          <Card style={{ gap: 0, paddingVertical: S.xs }}>
-            {[...d.body]
-              .reverse()
-              .slice(0, 30)
-              .map((b, i) => (
-                <View key={b.id} style={[{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: S.md }, i ? { borderTopWidth: 1, borderTopColor: C.border } : null]}>
-                  <T v="small" style={{ width: 90 }}>
-                    {fmtDay(b.measured_at)}
-                  </T>
-                  <T style={{ flex: 1 }}>{[b.weight_kg != null ? `${fmtNum(Number(b.weight_kg), 1)} kg` : null, b.waist_cm != null ? `${fmtNum(Number(b.waist_cm), 1)} cm Taille` : null].filter(Boolean).join(' · ')}</T>
-                  <IconButton
-                    name="trash"
-                    label="Eintrag löschen"
-                    onPress={() => {
-                      gym.deleteMeasurement(b.id);
-                      toast('Eintrag gelöscht');
-                    }}
-                  />
-                </View>
-              ))}
-          </Card>
-        </Section>
+            </Row>
+          ))}
+        </>
       ) : null}
-
-      <Card tone="blue">
-        <T v="h3">Fortschrittsfotos</T>
-        <T v="dim">Kommen in einer der nächsten Versionen: gleiche Pose mit Überblendung des letzten Fotos und Lichtcheck.</T>
-      </Card>
-    </Screen>
+    </Sheet>
   );
 }

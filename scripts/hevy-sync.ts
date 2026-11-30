@@ -208,6 +208,8 @@ activeHevy.forEach((r, i) => {
       dropset: hasDrop ? { triggerReps: 1, dropPct: pct ? Number(pct[1]) : 20 } : null,
       targets: p.targets,
       targets_reason: p.reason,
+      // targets reflect the Hevy plan as of its last edit: no second comeback reduction after a break
+      targets_updated_at: r.updated_at ?? null,
     });
   });
 });
@@ -271,9 +273,9 @@ begin
   from jsonb_to_recordset(p->'routine_flags') as x(id uuid, archived boolean, position int)
   where r.id = x.id and (r.archived is distinct from x.archived or r.position is distinct from x.position);
 
-  insert into public.routine_exercises (id, user_id, routine_id, exercise_id, position, superset_group, rep_min, rep_max, target_rir, rest_seconds, is_core, notes, dropset, targets, targets_reason)
-  select x.id, uid, x.routine_id, x.exercise_id, x.position, x.superset_group, x.rep_min, x.rep_max, x.target_rir, x.rest_seconds, true, x.notes, x.dropset, x.targets, x.targets_reason
-  from jsonb_to_recordset(p->'routine_exercises') as x(id uuid, routine_id uuid, exercise_id uuid, position int, superset_group int, rep_min int, rep_max int, target_rir int, rest_seconds int, notes text, dropset jsonb, targets jsonb, targets_reason text);
+  insert into public.routine_exercises (id, user_id, routine_id, exercise_id, position, superset_group, rep_min, rep_max, target_rir, rest_seconds, is_core, notes, dropset, targets, targets_reason, targets_updated_at)
+  select x.id, uid, x.routine_id, x.exercise_id, x.position, x.superset_group, x.rep_min, x.rep_max, x.target_rir, x.rest_seconds, true, x.notes, x.dropset, x.targets, x.targets_reason, x.targets_updated_at
+  from jsonb_to_recordset(p->'routine_exercises') as x(id uuid, routine_id uuid, exercise_id uuid, position int, superset_group int, rep_min int, rep_max int, target_rir int, rest_seconds int, notes text, dropset jsonb, targets jsonb, targets_reason text, targets_updated_at timestamptz);
 
   insert into public.sessions (id, user_id, routine_id, title, started_at, ended_at, tz, status, variant, notes, source, external_id)
   select x.id, uid, x.routine_id, x.title, x.started_at, x.ended_at, 'Europe/Berlin', 'done', 'full', x.notes, 'hevy', x.ext

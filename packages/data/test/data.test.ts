@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Gym, Store, SyncEngine, TABLES, type KV, type RowMap, type TableName } from '../src';
+import { buildImport, guessColumns, Gym, parseCsv, parseDateCell, Store, SyncEngine, TABLES, type KV, type RowMap, type TableName } from '../src';
 
 // ------------------------------------------------------------------ helpers
 
@@ -108,6 +108,7 @@ function seed(store: Store, lastSessionDaysAgo: number, now: Date) {
     is_core: true,
     notes: 'Brust raus',
     dropset: null,
+    targets_updated_at: null,
     targets: [
       { load: 50, reps: 12 },
       { load: 50, reps: 12 },
@@ -203,7 +204,7 @@ describe('session flow', () => {
 
   it('reduces after a long break and returns to the old targets when it went well', () => {
     const { gym, store } = setup(30);
-    const sid = gym.startSession('rt', { checkin: { illness: 'none' } });
+    const sid = gym.startSession('rt');
     const [se] = gym.d.sessionExercises.get(sid)!;
     expect(se!.plan!.comeback).toEqual({ factor: 0.8, setsRemoved: 1, rirBonus: 1 });
     expect(se!.plan!.targets).toEqual([
@@ -247,14 +248,15 @@ describe('store', () => {
     const a = new Store(kv, () => now.toISOString());
     seed(a, 3, now);
     const gym = new Gym(a, () => UID, () => now);
-    gym.addMeasurement({ date: '2026-11-30', weightKg: 80.4 });
-    gym.addMeasurement({ date: '2026-11-30', waistCm: 84 });
+    gym.addMetric('weight', '2026-11-30', 80.4);
+    gym.addMetric('waist', '2026-11-30', 84);
+    gym.addMetric('weight', '2026-11-30', 80.2);
     a.flush();
     const b = new Store(kv);
     b.load();
-    expect(b.all('body_measurements')).toHaveLength(1);
-    expect(b.all('body_measurements')[0]).toMatchObject({ weight_kg: 80.4, waist_cm: 84 });
-    expect(b.pendingCount()).toBe(1);
+    expect(b.all('metrics')).toHaveLength(2);
+    expect(b.all('metrics').find((m) => m.kind === 'weight')).toMatchObject({ value: 80.2, unit: 'kg' });
+    expect(b.pendingCount()).toBe(2);
     expect(b.all('set_logs')).toHaveLength(3);
   });
 
@@ -301,5 +303,69 @@ describe('sync', () => {
     await sync2.syncNow();
     expect(server.upserts).toBe(before);
     expect(other.get('sessions', sid)!.notes).toBe('gut');
+  });
+});
+
+describe('1.1 data', () => {
+  it('targets set after the break are not reduced again', () => {
+    const { gym, store } = setup(30);
+    store.patch('routine_exercises', 're', { targets_updated_at: new Date(2026, 10, 28, 12).toISOString() });
+    const sid = gym.startSession('rt');
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    expect(se!.plan!.comeback).toBeNull();
+  });
+
+  it('after illness the start can take 90 %', () => {
+    const { gym } = setup(3);
+    const sid = gym.startSession('rt', { illness: 'sick' });
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    expect(se!.plan!.comeback).toEqual({ factor: 0.9, setsRemoved: 0, rirBonus: 1 });
+  });
+
+  it('undo restores an edited and a deleted set', () => {
+    const { gym, store } = setup(3);
+    const sid = gym.startSession('rt');
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    const set = gym.logSet(se!.id, { load: 50, unit: 'kg', reps: 10 })!;
+    gym.updateSet(set.id, { reps: 8 }, 'edit');
+    expect(store.get('set_logs', set.id)!.reps).toBe(8);
+    expect(gym.undoLabel).toBe('edit');
+    gym.undo();
+    expect(store.get('set_logs', set.id)!.reps).toBe(10);
+    gym.deleteSet(set.id, 'delete');
+    expect(store.get('set_logs', set.id)?.deleted_at).toBeTruthy();
+    gym.undo();
+    expect(store.get('set_logs', set.id)).toMatchObject({ reps: 10, deleted_at: null });
+  });
+
+  it('imports a CSV from another app idempotently', () => {
+    const { gym, store } = setup(3);
+    const csv = 'date,weight_kg,fat_percent,waist_cm\n2026-11-01 08:00,80.4,,84\n02.11.2026,80.1,15,\nbad,1,2,3\n';
+    const parsed = parseCsv(csv);
+    const g = guessColumns(parsed.headers);
+    expect(g.date).toBe(0);
+    expect(g.columns.map((c) => c.kind)).toEqual(['weight', 'body_fat', 'waist']);
+    const { rows, skipped } = buildImport(parsed, g.date!, g.columns);
+    expect(rows).toHaveLength(4);
+    expect(skipped).toBe(1);
+    expect(gym.importMetrics(rows, 'import:hevy')).toEqual({ added: 4, updated: 0, unchanged: 0 });
+    expect(gym.importMetrics(rows, 'import:hevy')).toEqual({ added: 0, updated: 0, unchanged: 4 });
+    expect(store.all('metrics')).toHaveLength(4);
+    expect(gym.d.weightTrend).toHaveLength(2);
+  });
+
+  it('parses the usual date formats', () => {
+    expect(parseDateCell('27 Mar 2026, 08:15')).toEqual({ date: '2026-03-27', time: '08:15' });
+    expect(parseDateCell('Mar 27, 2026')).toEqual({ date: '2026-03-27', time: null });
+    expect(parseDateCell('27.03.26')).toEqual({ date: '2026-03-27', time: null });
+    expect(parseDateCell('2026-03-27T07:00:00Z')?.date).toBe('2026-03-27');
+  });
+
+  it('new accounts get a starter library, never routines', () => {
+    const store = new Store(new MemKV(), () => new Date().toISOString());
+    const gym = new Gym(store, () => UID);
+    expect(gym.ensureStarterExercises()).toBeGreaterThan(30);
+    expect(gym.ensureStarterExercises()).toBe(0);
+    expect(store.all('routines')).toHaveLength(0);
   });
 });

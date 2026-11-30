@@ -7,10 +7,10 @@ const baseUrl = process.env.EXPO_BASE_URL ?? '';
 const config: ExpoConfig = {
   name: 'Gym',
   slug: 'gym-app',
-  version: '1.0.0',
+  version: '1.1.0',
   orientation: 'portrait',
   scheme: 'gymapp',
-  userInterfaceStyle: 'dark',
+  userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   backgroundColor: '#0B0E13',
   android: {
@@ -22,7 +22,7 @@ const config: ExpoConfig = {
     },
     softwareKeyboardLayoutMode: 'resize',
     predictiveBackGestureEnabled: false,
-    permissions: ['VIBRATE'],
+    permissions: ['VIBRATE', 'POST_NOTIFICATIONS'],
   },
   web: {
     output: 'single',
@@ -35,6 +35,7 @@ const config: ExpoConfig = {
   plugins: [
     'expo-router',
     'expo-sqlite',
+    ['expo-notifications', { color: '#FF6A3D' }],
     [
       'expo-splash-screen',
       {

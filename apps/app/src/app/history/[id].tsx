@@ -1,43 +1,62 @@
 import { sessionVolumeKg } from '@gym/core';
-import { fmtClock, fmtDayLong, fmtMinutes, fmtNum, fmtTime, fmtVolume, type ExerciseRow, type SetLogRow } from '@gym/data';
+import { fmtClock, fmtDayLong, fmtMinutes, fmtTime, fmtVolume, routinePace, timingOf, type SessionExerciseRow, type SetLogRow } from '@gym/data';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Pressable, View } from 'react-native';
 import { Icon } from '@/components/icons';
-import { SetEditor } from '@/components/SetEditor';
-import { Badge, Button, Card, Confirm, Row, Screen, Section, T } from '@/components/ui';
+import { ExerciseBlock } from '@/components/session/ExerciseBlock';
+import { Button, Card, Chip, Confirm, Field, Row, Screen, Section, Sheet, T, toast } from '@/components/ui';
 import { useGym } from '@/lib/gym';
-import { C, R, S } from '@/lib/theme';
+import { t } from '@/lib/i18n';
+import { C, S } from '@/lib/theme';
 
-const PAIN = { none: 'kein Schmerz', mild: 'leichter Schmerz', clear: 'deutlicher Schmerz' } as const;
-const FORM = { clean: 'Technik sauber', ok: 'Technik ok', poor: 'Technik unsauber' } as const;
-
-function setLine(s: SetLogRow, ex: ExerciseRow): string {
-  if (ex.tracking_type === 'weight_reps') return `${s.load_value == null ? '–' : fmtNum(s.load_value)} ${s.load_unit} × ${s.reps ?? '–'}`;
-  if (ex.tracking_type === 'reps_only') return `${s.reps ?? '–'} Wdh.`;
-  if (ex.tracking_type === 'duration') return `${s.duration_s ?? '–'} s`;
-  return `${s.duration_s == null ? '–' : fmtClock(s.duration_s)} min${s.distance_m ? ` · ${fmtNum(s.distance_m / 1000)} km` : ''}`;
-}
-
+/** A finished session: every value can be corrected in place, every change can be undone. */
 export default function SessionDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { d, gym } = useGym();
   const router = useRouter();
-  const [edit, setEdit] = useState<{ set: SetLogRow; ex: ExerciseRow } | null>(null);
-  const [add, setAdd] = useState<{ seId: string; ex: ExerciseRow } | null>(null);
   const [del, setDel] = useState(false);
+  const [setMenu, setSetMenu] = useState<SetLogRow | null>(null);
+  const [notes, setNotes] = useState<string | null>(null);
   const session = d.sessions.find((s) => s.id === id);
+
+  const undoToast = useCallback((text: string) => toast(text, { label: t('ui.undo'), onPress: () => gym.undo() }), [gym]);
+  const onLog = useCallback(
+    (se: SessionExerciseRow, input: { kind?: SetLogRow['kind']; load: number | null; reps: number | null }) => {
+      const ex = d.exerciseById.get(se.exercise_id);
+      gym.logSet(se.id, { kind: input.kind, load: input.load, reps: input.reps, unit: ex?.unit ?? 'kg' });
+    },
+    [d.exerciseById, gym],
+  );
+  const onUpdate = useCallback(
+    (set: SetLogRow, changes: Partial<Pick<SetLogRow, 'load_value' | 'reps'>>) => {
+      gym.updateSet(set.id, changes, 'edit');
+      undoToast(t('detail.changed'));
+    },
+    [gym, undoToast],
+  );
+  const onUnlog = useCallback(
+    (set: SetLogRow) => {
+      gym.deleteSet(set.id, 'delete');
+      undoToast(t('session.setRemoved'));
+    },
+    [gym, undoToast],
+  );
 
   if (!session) {
     return (
       <Screen edges={[]}>
-        <T v="dim">Training nicht gefunden.</T>
+        <T v="dim">{t('session.notFound')}</T>
       </Screen>
     );
   }
   const ses = d.sessionExercises.get(session.id) ?? [];
   const rec = d.recordById.get(session.id);
   const dur = session.ended_at ? (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 60000 : null;
+  const timing = timingOf(d, session.id, session.ended_at ?? d.nowIso);
+  const hasTimes = (timing?.gapsS.length ?? 0) > 1;
+  const pace = routinePace(d, session.routine_id, session.id);
+  const rank = session.summary?.ranking;
 
   return (
     <Screen edges={[]}>
@@ -45,61 +64,76 @@ export default function SessionDetail() {
       <View style={{ gap: 4 }}>
         <T v="h2">{fmtDayLong(session.started_at)}</T>
         <T v="dim">
-          {fmtTime(session.started_at)} Uhr · {fmtMinutes(dur)} · {fmtVolume(sessionVolumeKg(rec?.performances ?? []))}
-          {session.source === 'hevy' ? ' · aus Hevy' : ''}
+          {fmtTime(session.started_at)} · {fmtMinutes(dur)} · {fmtVolume(sessionVolumeKg(rec?.performances ?? []))}
+          {session.source === 'hevy' ? ` · ${t('detail.fromHevy')}` : ''}
         </T>
-        {session.rating ? (
-          <Row gap={2}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <Icon key={n} name={n <= session.rating! ? 'starFilled' : 'star'} size={18} color={n <= session.rating! ? C.warn : C.faint} />
-            ))}
-          </Row>
-        ) : null}
-        {session.notes ? <T v="dim">„{session.notes}“</T> : null}
+        {rank ? <T v="small">{t('analysis.lastRank', { rank: rank.volumeRank, of: rank.of })}</T> : null}
+        <Row gap={2}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Pressable
+              key={n}
+              hitSlop={4}
+              accessibilityLabel={t('summary.rate', { n })}
+              onPress={() => {
+                gym.updateSession(session.id, { rating: session.rating === n ? null : n }, 'rating');
+                undoToast(t('detail.rated'));
+              }}
+            >
+              <Icon name={n <= (session.rating ?? 0) ? 'starFilled' : 'star'} size={24} color={n <= (session.rating ?? 0) ? C.warn : C.faint} />
+            </Pressable>
+          ))}
+        </Row>
+        <Pressable onPress={() => setNotes(session.notes ?? '')}>
+          <T v="dim">{session.notes ? `„${session.notes}“` : t('detail.addNote')}</T>
+        </Pressable>
       </View>
 
-      {ses.map((se) => {
+      {hasTimes && timing ? (
+        <Card>
+          <T v="label">{t('timing.title')}</T>
+          <T>{t('detail.timing', { cycle: timing.cycleS ? fmtClock(timing.cycleS) : '–', avg: pace.avgMin != null ? fmtMinutes(pace.avgMin) : '–' })}</T>
+          {timing.exercises
+            .filter((e) => e.sets)
+            .map((e) => (
+              <Row key={e.id} style={{ justifyContent: 'space-between' }}>
+                <T v="small" style={{ flex: 1 }} numberOfLines={1}>
+                  {e.name}
+                </T>
+                <T v="small">
+                  {e.minutes ?? '–'} min{e.avgRestS != null ? ` · ${t('timing.between', { time: fmtClock(e.avgRestS) })}` : ''}
+                </T>
+              </Row>
+            ))}
+        </Card>
+      ) : null}
+
+      {ses.map((se, i) => {
         const ex = d.exerciseById.get(se.exercise_id);
         if (!ex) return null;
-        const sets = d.setsBySe.get(se.id) ?? [];
-        let n = 0;
         return (
-          <Card key={se.id}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Pressable onPress={() => router.push(`/exercise/${ex.id}`)} style={{ flex: 1 }}>
-                <T v="h3">{ex.name}</T>
-              </Pressable>
-              {se.status === 'skipped' ? <Badge label="übersprungen" tone="warn" /> : se.status === 'partial' ? <Badge label="teilweise" tone="blue" /> : se.status === 'added' ? <Badge label="zusätzlich" tone="good" /> : null}
-            </Row>
-            {se.skip_reason ? <T v="small">Grund: {se.skip_reason}</T> : null}
-            {se.feedback ? (
-              <T v="small">
-                {[se.feedback.pain ? PAIN[se.feedback.pain] : null, se.feedback.form ? FORM[se.feedback.form] : null].filter(Boolean).join(' · ')}
-              </T>
-            ) : null}
-            {se.notes ? <T v="small">Notiz: {se.notes}</T> : null}
-            <View style={{ gap: 4 }}>
-              {sets.map((s) => {
-                const w = s.kind === 'normal' || s.kind === 'failure';
-                if (w) n++;
-                return (
-                  <Pressable key={s.id} onPress={() => setEdit({ set: s, ex })} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 40, paddingHorizontal: S.sm, borderRadius: R.sm, backgroundColor: C.surface2 }, pressed && { opacity: 0.7 }]}>
-                    <Text style={{ width: 22, color: C.faint, fontWeight: '700' }}>{s.kind === 'warmup' ? 'W' : s.kind === 'drop' ? 'D' : n}</Text>
-                    <Text style={{ flex: 1, color: C.text, fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{setLine(s, ex)}</Text>
-                    {s.rir != null ? <T v="small">RIR {s.rir}</T> : null}
-                    {s.is_pr ? <Icon name="trophy" size={16} color={C.warn} /> : null}
-                    <Icon name="edit" size={16} color={C.faint} />
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Button title="Satz nachtragen" icon="plus" variant="ghost" onPress={() => setAdd({ seId: se.id, ex })} />
-          </Card>
+          <View key={se.id} style={{ gap: S.md }}>
+            {i > 0 ? <View style={{ height: 1, backgroundColor: C.border }} /> : null}
+            <ExerciseBlock
+              se={se}
+              ex={ex}
+              sets={d.setsBySe.get(se.id) ?? []}
+              lastPerf={(d.performances.get(se.exercise_id) ?? []).find((p) => p.date < new Date(session.started_at).toISOString())}
+              superset={null}
+              carry={[]}
+              routineNote={null}
+              onLog={onLog}
+              onUpdate={onUpdate}
+              onUnlog={onUnlog}
+              onSetMenu={(_, set) => setSetMenu(set)}
+              onMenu={() => router.push(`/exercise/${ex.id}`)}
+              onResolveCarry={() => undefined}
+            />
+          </View>
         );
       })}
 
       {session.summary?.recommendations.length ? (
-        <Section title="EMPFEHLUNGEN DAMALS">
+        <Section title={t('detail.recsThen')}>
           {session.summary.recommendations.map((r) => (
             <Card key={r.id}>
               <T v="h3">{r.title}</T>
@@ -109,54 +143,55 @@ export default function SessionDetail() {
         </Section>
       ) : null}
 
-      <Button title="Training löschen" variant="danger" icon="trash" onPress={() => setDel(true)} style={{ marginTop: S.lg }} />
+      <Button title={t('detail.delete')} variant="danger" icon="trash" onPress={() => setDel(true)} style={{ marginTop: S.lg }} />
 
-      {edit ? (
-        <SetEditor
-          visible
-          onClose={() => setEdit(null)}
-          title="Satz bearbeiten"
-          tracking={edit.ex.tracking_type}
-          unit={edit.set.load_unit}
-          increment={Number(edit.ex.increment) || 2.5}
-          reference={null}
-          initial={{ kind: edit.set.kind, load: edit.set.load_value, reps: edit.set.reps, rir: edit.set.rir, durationS: edit.set.duration_s, distanceM: edit.set.distance_m }}
-          onDelete={() => {
-            gym.deleteSet(edit.set.id);
-            setEdit(null);
-          }}
-          onSave={(v) => {
-            gym.updateSet(edit.set.id, { kind: v.kind, load_value: v.load, reps: v.reps, rir: v.rir, duration_s: v.durationS, distance_m: v.distanceM });
-            setEdit(null);
-          }}
-        />
-      ) : null}
-      {add ? (
-        <SetEditor
-          visible
-          onClose={() => setAdd(null)}
-          title="Satz nachtragen"
-          tracking={add.ex.tracking_type}
-          unit={add.ex.unit}
-          increment={Number(add.ex.increment) || 2.5}
-          reference={null}
-          initial={{ kind: 'normal', load: null, reps: null, rir: null, durationS: null, distanceM: null }}
-          onSave={(v) => {
-            gym.logSet(add.seId, { kind: v.kind, load: v.load, unit: add.ex.unit, reps: v.reps, rir: v.rir, durationS: v.durationS, distanceM: v.distanceM });
-            setAdd(null);
-          }}
-        />
-      ) : null}
+      <Sheet visible={!!setMenu} onClose={() => setSetMenu(null)} title={t('session.setTitle')}>
+        {setMenu ? (
+          <>
+            <Row wrap>
+              {(['warmup', 'normal', 'drop', 'failure'] as const).map((k) => (
+                <Chip key={k} label={t(`setKind.${k}`)} selected={setMenu.kind === k} onPress={() => (gym.updateSet(setMenu.id, { kind: k }, 'edit'), setSetMenu({ ...setMenu, kind: k }))} />
+              ))}
+            </Row>
+            <T v="label">{t('session.rir')}</T>
+            <Row wrap>
+              {[0, 1, 2, 3, 4].map((r) => (
+                <Chip key={r} label={r === 4 ? '4+' : String(r)} selected={setMenu.rir === r} onPress={() => (gym.updateSet(setMenu.id, { rir: setMenu.rir === r ? null : r }, 'edit'), setSetMenu({ ...setMenu, rir: setMenu.rir === r ? null : r }))} />
+              ))}
+            </Row>
+            <Button title={t('session.deleteSet')} variant="danger" icon="trash" onPress={() => (onUnlog(setMenu), setSetMenu(null))} />
+          </>
+        ) : null}
+      </Sheet>
+
+      <Sheet
+        visible={notes != null}
+        onClose={() => setNotes(null)}
+        title={t('detail.note')}
+        footer={
+          <Button
+            title={t('ui.save')}
+            onPress={() => {
+              gym.updateSession(session.id, { notes: notes?.trim() || null }, 'note');
+              setNotes(null);
+            }}
+          />
+        }
+      >
+        <Field value={notes ?? ''} onChangeText={setNotes} multiline autoFocus />
+      </Sheet>
+
       <Confirm
         visible={del}
         onClose={() => setDel(false)}
-        title="Training löschen?"
-        text="Das Training verschwindet aus Verlauf und Statistik. Die Ziele deiner Routine bleiben, wie sie sind."
-        confirm="Löschen"
+        title={t('detail.deleteTitle')}
+        text={t('detail.deleteText')}
+        confirm={t('ui.delete')}
         danger
         onConfirm={() => {
-          gym.deleteSession(session.id);
+          gym.deleteSession(session.id, 'session');
           router.back();
+          setTimeout(() => undoToast(t('detail.deleted')), 300);
         }}
       />
     </Screen>

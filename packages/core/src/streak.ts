@@ -1,5 +1,3 @@
-import type { Absence } from './types';
-
 /** Monday-based week key in local time, e.g. "2026-11-30". */
 export function weekKey(iso: string): string {
   const d = new Date(iso);
@@ -8,53 +6,61 @@ export function weekKey(iso: string): string {
   return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
 }
 
-function parseLocalDate(ymd: string): Date {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(y!, (m ?? 1) - 1, d ?? 1);
-}
-
-/** A week counts as frozen when absences cover at least 3 of its days. */
-function frozenWeeks(absences: Absence[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const a of absences) {
-    const from = parseLocalDate(a.fromDate);
-    const to = parseLocalDate(a.toDate ?? a.fromDate);
-    for (let d = new Date(from); d <= to; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
-      const k = weekKey(d.toISOString());
-      counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-  }
-  const out = new Set<string>();
-  for (const [k, n] of counts) if (n >= 3) out.add(k);
-  return out;
+function prevWeek(key: string): string {
+  const [y, m, d] = key.split('-').map(Number);
+  const dt = new Date(y!, (m ?? 1) - 1, (d ?? 1) - 7);
+  return weekKey(dt.toISOString());
 }
 
 export interface StreakInfo {
+  /** Weeks in a row with the goal reached, ending last week (plus this week once reached) */
   current: number;
+  /** Longest run so far */
+  best: number;
   thisWeek: number;
   goal: number;
-  thisWeekFrozen: boolean;
+  /** Sessions per week, newest week first, for the last 12 weeks */
+  recent: { week: string; count: number }[];
 }
 
-/** Weeks in a row with the weekly goal reached. Sick or vacation weeks freeze, they do not break. */
-export function weeklyStreak(sessionStarts: string[], absences: Absence[], goal: number, nowIso: string): StreakInfo {
+/**
+ * Weeks in a row with the weekly goal reached. Honest by design: any week below the goal ends the
+ * streak, including weeks with illness or holidays. The current week only counts once reached.
+ */
+export function weeklyStreak(sessionStarts: string[], goal: number, nowIso: string): StreakInfo {
   const perWeek = new Map<string, number>();
   for (const s of sessionStarts) perWeek.set(weekKey(s), (perWeek.get(weekKey(s)) ?? 0) + 1);
-  const frozen = frozenWeeks(absences);
-  const now = new Date(nowIso);
   const thisKey = weekKey(nowIso);
   const thisWeek = perWeek.get(thisKey) ?? 0;
-  const firstKey = [...perWeek.keys()].sort()[0];
-  let current = thisWeek >= goal ? 1 : 0;
-  if (!firstKey) return { current: 0, thisWeek, goal, thisWeekFrozen: frozen.has(thisKey) };
-  let cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-  for (let i = 0; i < 520; i++) {
-    const k = weekKey(cursor.toISOString());
-    if (k < firstKey) break;
-    const n = perWeek.get(k) ?? 0;
-    if (n >= goal) current += 1;
-    else if (!frozen.has(k)) break;
-    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 7);
+  const keys = [...perWeek.keys()].sort();
+  const recent: { week: string; count: number }[] = [];
+  let k = thisKey;
+  for (let i = 0; i < 12; i++) {
+    recent.push({ week: k, count: perWeek.get(k) ?? 0 });
+    k = prevWeek(k);
   }
-  return { current, thisWeek, goal, thisWeekFrozen: frozen.has(thisKey) };
+  if (!keys.length) return { current: 0, best: 0, thisWeek, goal, recent };
+
+  let current = thisWeek >= goal ? 1 : 0;
+  let cursor = prevWeek(thisKey);
+  while (cursor >= keys[0]!) {
+    if ((perWeek.get(cursor) ?? 0) >= goal) current += 1;
+    else break;
+    cursor = prevWeek(cursor);
+  }
+
+  let best = 0;
+  let run = 0;
+  let w = keys[0]!;
+  while (w <= thisKey) {
+    if ((perWeek.get(w) ?? 0) >= goal) {
+      run += 1;
+      best = Math.max(best, run);
+    } else if (w !== thisKey) {
+      run = 0;
+    }
+    const [y, m, d] = w.split('-').map(Number);
+    w = weekKey(new Date(y!, (m ?? 1) - 1, (d ?? 1) + 7).toISOString());
+  }
+  return { current, best: Math.max(best, current), thisWeek, goal, recent };
 }

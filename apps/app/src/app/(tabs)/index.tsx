@@ -1,22 +1,25 @@
 import { daysBetween } from '@gym/core';
-import { fmtDay, fmtDayLong, fmtMinutes, fmtRelativeDay, fmtTime, iso, plural } from '@gym/data';
+import { fmtDay, fmtDayLong, fmtMinutes, fmtRelativeDay, fmtTime, iso, routinePace } from '@gym/data';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { AbsenceSheet } from '@/components/AbsenceSheet';
+import { AppointmentSheet } from '@/components/AppointmentSheet';
+import { BadgeChip, StreakTile } from '@/components/Gamification';
 import { Icon } from '@/components/icons';
-import { StartSheet } from '@/components/StartSheet';
 import { SyncDot } from '@/components/SyncDot';
-import { Button, Card, IconButton, Progress, Row, Screen, Section, T, toast } from '@/components/ui';
+import { TourOverlay, TourTarget } from '@/components/Tour';
+import { Button, Card, ListRow, Row, Screen, Sheet, T, toast } from '@/components/ui';
 import { useGym } from '@/lib/gym';
-import { C, S } from '@/lib/theme';
-import { ABSENCE_LABEL } from '@gym/data';
+import { t } from '@/lib/i18n';
+import { useBadges, useLevers } from '@/lib/insights';
+import { C, R, S } from '@/lib/theme';
 
 function useNow(ms: number) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), ms);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(new Date()), ms);
+    return () => clearInterval(timer);
   }, [ms]);
   return now;
 }
@@ -25,166 +28,207 @@ export default function Today() {
   const { d, gym } = useGym();
   const router = useRouter();
   const now = useNow(30_000);
-  const [startFor, setStartFor] = useState<{ routineId: string | null } | null>(null);
+  const badges = useBadges();
+  const topLever = useLevers(1)[0];
+  const [pickOpen, setPickOpen] = useState(false);
+  const [illnessFor, setIllnessFor] = useState<{ routineId: string | null } | null>(null);
   const [absenceOpen, setAbsenceOpen] = useState(false);
+  const [apptOpen, setApptOpen] = useState(false);
 
   const last = d.doneSessions[d.doneSessions.length - 1];
   const daysSince = last ? daysBetween(iso(last.started_at), now.toISOString()) : null;
   const next = d.nextRoutine;
   const nextItems = next ? (d.routineItems.get(next.id) ?? []) : [];
-  const others = d.activeRoutines.filter((r) => r.id !== next?.id);
-  const recs = last?.summary?.recommendations ?? [];
-  const showRecs = last && daysSince != null && daysSince <= 14 && recs.length > 0;
+  const pace = routinePace(d, next?.id ?? null, '');
   const active = d.activeSession;
+  const urgent = (last?.summary?.recommendations ?? []).filter((r) => r.priority >= 60);
+  const showUrgent = daysSince != null && daysSince <= 14 && urgent.length > 0;
+
+  const start = (routineId: string | null, illness: 'none' | 'sick' = 'none') => {
+    const id = gym.startSession(routineId, { illness });
+    router.push(`/session/${id}`);
+  };
+  const requestStart = (routineId: string | null) => {
+    setPickOpen(false);
+    if (d.recentIllness) setIllnessFor({ routineId });
+    else start(routineId);
+  };
+
+  const apptStart = d.upcoming?.planned_start ?? d.suggestion?.start ?? null;
+  const duration = pace.avgMin ?? 60;
 
   return (
     <Screen
       title={fmtDayLong(now)}
-      subtitle={daysSince == null ? 'Noch kein Training erfasst' : daysSince === 0 ? 'Heute schon trainiert' : `Letztes Training ${fmtRelativeDay(iso(last!.started_at), now)}`}
+      subtitle={daysSince == null ? t('today.noTraining') : daysSince === 0 ? t('today.trainedToday') : t('today.last', { when: fmtRelativeDay(iso(last!.started_at), now) })}
       right={<SyncDot />}
     >
       {active ? (
         <Card tone="accent" onPress={() => router.push(`/session/${active.id}`)}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T v="label" color={C.accentText}>
-              TRAINING LÄUFT
+              {t('today.running')}
             </T>
             <T v="small">{fmtMinutes((now.getTime() - Date.parse(active.started_at)) / 60000)}</T>
           </Row>
           <T v="h2">{active.title}</T>
-          <Button title="Fortsetzen" icon="play" onPress={() => router.push(`/session/${active.id}`)} />
+          <Button title={t('today.continue')} icon="play" onPress={() => router.push(`/session/${active.id}`)} />
         </Card>
       ) : null}
 
       {d.currentAbsence ? (
         <Card tone="warn">
-          <T v="h3">
-            {ABSENCE_LABEL[d.currentAbsence.type]} seit {fmtDay(d.currentAbsence.from_date + 'T12:00:00')}
-          </T>
-          <T v="dim">Deine Serie ist pausiert. Gute Besserung.</T>
+          <T v="h3">{t('today.absentSince', { type: t(`absence.${d.currentAbsence.type}`), date: fmtDay(d.currentAbsence.from_date + 'T12:00:00') })}</T>
           <Button
-            title="Bin wieder fit"
+            title={t('today.backFit')}
             variant="secondary"
             onPress={() => {
               gym.endAbsence(d.currentAbsence!.id);
-              toast('Willkommen zurück. Das nächste Training startet etwas leichter.');
+              toast(t('today.welcomeBack'));
             }}
           />
         </Card>
       ) : null}
 
       {!active && next ? (
-        <Card>
-          <T v="label">NÄCHSTES TRAINING</T>
-          <T v="title" style={{ fontSize: 26 }}>
-            {next.name}
-          </T>
-          <T v="dim">
-            {plural(nextItems.length, 'Übung', 'Übungen')}
-            {d.lastDoneByRoutine.get(next.id) ? ` · zuletzt ${fmtRelativeDay(d.lastDoneByRoutine.get(next.id)!, now)}` : ''}
-          </T>
-          <Button title="Training starten" icon="play" big onPress={() => setStartFor({ routineId: next.id })} style={{ marginTop: S.sm }} />
-          {others.length ? (
-            <Row wrap style={{ marginTop: S.xs }}>
-              {others.map((r) => (
-                <Button key={r.id} title={r.name} variant="secondary" onPress={() => setStartFor({ routineId: r.id })} />
-              ))}
+        <TourTarget id="start">
+          <Card>
+            <T v="label">{t('today.next')}</T>
+            <T v="title" style={{ fontSize: 26 }}>
+              {next.name}
+            </T>
+            <T v="dim">
+              {t('today.exercises', { count: nextItems.length })}
+              {pace.avgMin ? ` · ≈ ${fmtMinutes(pace.avgMin)}` : ''}
+              {d.lastDoneByRoutine.get(next.id) ? ` · ${t('today.lastDone', { when: fmtRelativeDay(d.lastDoneByRoutine.get(next.id)!, now) })}` : ''}
+            </T>
+            <Button title={t('today.start')} icon="play" big onPress={() => requestStart(next.id)} style={{ marginTop: S.sm }} />
+            <Row>
+              <Button title={t('today.other')} variant="secondary" flex onPress={() => setPickOpen(true)} />
+              <Button title={t('today.free')} variant="ghost" onPress={() => requestStart(null)} />
             </Row>
-          ) : null}
-          <Button title="Freies Training" variant="ghost" onPress={() => setStartFor({ routineId: null })} />
-        </Card>
+          </Card>
+        </TourTarget>
       ) : null}
 
       {!active && !next ? (
         <Card>
-          <T v="h3">Noch keine Routine</T>
-          <T v="dim">Leg unter „Mehr“ eine Routine an oder starte ein freies Training.</T>
-          <Button title="Freies Training" onPress={() => setStartFor({ routineId: null })} />
+          <T v="h3">{t('today.noRoutine')}</T>
+          <T v="dim">{t('today.noRoutineHint')}</T>
+          <Button title={t('today.createRoutine')} onPress={() => router.push('/routines')} />
+          <Button title={t('today.free')} variant="secondary" onPress={() => requestStart(null)} />
         </Card>
       ) : null}
 
-      {d.upcoming ? (
-        <Card>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Row>
-              <Icon name="calendar" size={20} color={C.accent} />
-              <T v="label">GEPLANT</T>
-            </Row>
-            <IconButton
-              name="close"
-              label="Termin entfernen"
-              onPress={() => {
-                gym.cancelScheduled(d.upcoming!.id);
-                toast('Termin entfernt');
-              }}
-            />
-          </Row>
-          <T v="h2">
-            {fmtDay(d.upcoming.planned_start)} · {fmtTime(d.upcoming.planned_start)} Uhr
-          </T>
-          <T v="dim">{fmtRelativeDay(d.upcoming.planned_start, now)}</T>
-        </Card>
-      ) : d.suggestion && !active ? (
-        <Card>
-          <Row>
-            <Icon name="calendar" size={20} color={C.dim} />
-            <T v="label">VORSCHLAG</T>
-          </Row>
-          <T v="h2">
-            {fmtDay(d.suggestion.start)} · {fmtTime(d.suggestion.start)} Uhr
-          </T>
-          <T v="small">{d.suggestion.reason}</T>
-          <Button
-            title="Einplanen"
-            variant="secondary"
-            icon="check"
-            onPress={() => {
-              gym.scheduleSession(d.suggestion!.start, next?.id ?? null);
-              toast('Eingeplant');
-            }}
-          />
-        </Card>
+      {!active && apptStart ? (
+        <TourTarget id="appointment">
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setApptOpen(true)}
+            style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: S.md, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, padding: S.lg }, pressed && { opacity: 0.8 }]}
+          >
+            <Icon name="calendar" size={22} color={d.upcoming ? C.accent : C.dim} />
+            <View style={{ flex: 1 }}>
+              <T v="label">{d.upcoming ? t('today.planned') : t('today.suggestion')}</T>
+              <Text style={{ color: C.text, fontSize: 18, fontWeight: '700' }}>
+                {fmtDay(apptStart)} · {fmtTime(apptStart)}
+              </Text>
+              <T v="small">{d.upcoming ? t('today.tapToChange') : t('today.tapToPlan')}</T>
+            </View>
+            <Icon name="edit" size={18} color={C.faint} />
+          </Pressable>
+        </TourTarget>
       ) : null}
 
       {d.gamification ? (
-        <Card>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <T v="label">DIESE WOCHE</T>
-            <Row gap={6}>
-              <Icon name="flame" size={18} color={d.streak.current > 0 ? C.accent : C.faint} />
-              <T v="small" color={C.text}>
-                {d.streak.current > 0 ? `Serie: ${plural(d.streak.current, 'Woche', 'Wochen')}` : 'Neue Serie starten'}
-              </T>
-            </Row>
-          </Row>
-          <Row style={{ alignItems: 'flex-end' }}>
-            <T v="big">{d.streak.thisWeek}</T>
-            <T v="dim" style={{ marginBottom: 5 }}>
-              von {d.streak.goal} Einheiten
-            </T>
-          </Row>
-          <Progress value={d.streak.thisWeek / Math.max(1, d.streak.goal)} color={d.streak.thisWeek >= d.streak.goal ? C.good : C.accent} />
-          {d.streak.thisWeekFrozen ? <T v="small">Diese Woche ist wegen Abwesenheit pausiert und bricht keine Serie.</T> : null}
-        </Card>
+        <TourTarget id="streak">
+          <StreakTile streak={d.streak} onPress={() => router.push('/badges')} />
+        </TourTarget>
       ) : null}
 
-      {showRecs ? (
-        <Section title="EMPFEHLUNGEN AUS DEM LETZTEN TRAINING">
-          {recs.map((r) => (
-            <Card key={r.id} style={{ borderLeftWidth: 3, borderLeftColor: r.priority >= 60 ? C.warn : C.blue }}>
+      {d.gamification && badges.earned.length ? (
+        <View style={{ gap: S.sm }}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T v="label">{t('badges.recent')}</T>
+            <Pressable onPress={() => router.push('/badges')} hitSlop={8}>
+              <T v="small" color={C.accentText}>
+                {t('badges.all', { count: badges.earned.length })}
+              </T>
+            </Pressable>
+          </Row>
+          <View style={{ gap: S.sm }}>
+            {badges.earned.slice(0, 2).map((b) => (
+              <BadgeChip key={b.id} badge={b} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {showUrgent
+        ? urgent.slice(0, 2).map((r) => (
+            <Card key={r.id} tone={r.priority >= 80 ? 'warn' : undefined}>
               <T v="h3">{r.title}</T>
               <T v="dim">{r.why}</T>
             </Card>
-          ))}
-        </Section>
+          ))
+        : null}
+
+      {topLever ? (
+        <Card onPress={() => router.push('/analysis')}>
+          <Row gap={S.sm}>
+            <Icon name="bolt" size={18} color={C.accent} />
+            <T v="label">{t('today.lever')}</T>
+          </Row>
+          <T v="h3">{topLever.title}</T>
+          <T v="dim">{topLever.action}</T>
+        </Card>
       ) : null}
 
-      <View style={{ marginTop: S.sm }}>
-        <Button title="Abwesenheit melden" variant="secondary" icon="pause" onPress={() => setAbsenceOpen(true)} />
-      </View>
+      <Pressable onPress={() => setAbsenceOpen(true)} style={{ alignSelf: 'center', padding: S.md }}>
+        <T v="small" color={C.dim}>
+          {t('today.absenceLink')}
+        </T>
+      </Pressable>
 
-      <StartSheet routineId={startFor?.routineId ?? null} visible={!!startFor} onClose={() => setStartFor(null)} />
+      <Sheet visible={pickOpen} onClose={() => setPickOpen(false)} title={t('today.pickRoutine')}>
+        {d.activeRoutines.map((r) => (
+          <ListRow key={r.id} icon="dumbbell" title={r.name} subtitle={t('today.exercises', { count: (d.routineItems.get(r.id) ?? []).length })} onPress={() => requestStart(r.id)} />
+        ))}
+        <ListRow icon="plus" title={t('today.free')} onPress={() => requestStart(null)} />
+      </Sheet>
+
+      <Sheet visible={!!illnessFor} onClose={() => setIllnessFor(null)} title={t('illness.title')}>
+        <T v="dim">{t('illness.text', { type: t(`absence.${d.recentIllness?.type ?? 'sick'}`), date: d.recentIllness ? fmtDay(d.recentIllness.from_date + 'T12:00:00') : '' })}</T>
+        <Button
+          title={t('illness.adjust')}
+          onPress={() => {
+            const r = illnessFor;
+            setIllnessFor(null);
+            start(r?.routineId ?? null, 'sick');
+          }}
+        />
+        <Button
+          title={t('illness.normal')}
+          variant="secondary"
+          onPress={() => {
+            const r = illnessFor;
+            setIllnessFor(null);
+            start(r?.routineId ?? null);
+          }}
+        />
+      </Sheet>
+
+      <TourOverlay
+        steps={[
+          { id: 'start', title: t('tour.startTitle'), text: t('tour.startText') },
+          { id: 'appointment', title: t('tour.apptTitle'), text: t('tour.apptText') },
+          { id: 'streak', title: t('tour.streakTitle'), text: t('tour.streakText') },
+          { id: null, title: t('tour.analysisTitle'), text: t('tour.analysisText') },
+        ]}
+        onDone={() => gym.updatePrefs({ tourDone: true })}
+      />
       <AbsenceSheet visible={absenceOpen} onClose={() => setAbsenceOpen(false)} />
+      <AppointmentSheet visible={apptOpen} onClose={() => setApptOpen(false)} startIso={apptStart} scheduledId={d.upcoming?.id ?? null} routineId={d.upcoming?.routine_id ?? next?.id ?? null} routineName={next?.name ?? 'Training'} durationMin={duration} />
     </Screen>
   );
 }
