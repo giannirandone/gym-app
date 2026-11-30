@@ -46,6 +46,8 @@ export interface RoutineRow extends BaseRow {
   position: number;
   notes: string | null;
   archived: boolean;
+  /** Id in the source system (Hevy), null for routines created in the app */
+  external_id: string | null;
 }
 
 export interface RoutineExerciseRow extends BaseRow {
@@ -84,6 +86,8 @@ export interface ExercisePlan {
   reason: string | null;
   comeback: { factor: number; setsRemoved: number; rirBonus: number } | null;
   dropset: DropsetRule | null;
+  /** Instructions from the routine (technique, superset hints, warm-up) */
+  notes?: string | null;
 }
 
 export interface NextTargetChange {
@@ -112,6 +116,8 @@ export interface SessionRow extends BaseRow {
   checkin: Checkin | null;
   summary: StoredSummary | null;
   source: 'app' | 'hevy';
+  /** Id in the source system (Hevy), null for sessions logged in the app */
+  external_id: string | null;
 }
 
 export type SessionExerciseStatus = 'done' | 'partial' | 'skipped' | 'added';

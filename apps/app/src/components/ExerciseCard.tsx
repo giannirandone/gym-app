@@ -48,6 +48,7 @@ export function ExerciseCard({
   lastNote,
   carry,
   lastPerf,
+  routineNote,
   onLogged,
   onMenu,
 }: {
@@ -58,6 +59,7 @@ export function ExerciseCard({
   lastNote?: { text: string; date: string };
   carry: CarryNoteRow[];
   lastPerf?: Performance;
+  routineNote?: string | null;
   onLogged: (se: SessionExerciseRow, set: SetLogRow, allPlannedDone: boolean) => void;
   onMenu: () => void;
 }) {
@@ -65,6 +67,7 @@ export function ExerciseCard({
   const [extra, setExtra] = useState(0);
   const [editor, setEditor] = useState<null | { mode: 'new'; values: SetValues; title: string } | { mode: 'edit'; set: SetLogRow }>(null);
   const [rirFor, setRirFor] = useState<string | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
 
   const plan = se.plan;
   const targets: Target[] = plan?.targets ?? [];
@@ -125,7 +128,9 @@ export function ExerciseCard({
         <View style={{ flex: 1, gap: 2 }}>
           <T v="h3">{ex.name}</T>
           <T v="small">
-            {[targets.length ? `${targets.length} Sätze` : null, repRange, plan?.restSeconds ? `Pause ${plan.restSeconds} s` : null].filter(Boolean).join(' · ')}
+            {[targets.length ? `${targets.length} Sätze` : null, repRange, plan?.targetRir != null ? `RIR ${plan.targetRir}` : null, plan?.restSeconds ? `Pause ${plan.restSeconds} s` : null]
+              .filter(Boolean)
+              .join(' · ')}
           </T>
         </View>
         <IconButton name="dots" label="Optionen" onPress={onMenu} />
@@ -135,6 +140,13 @@ export function ExerciseCard({
         <T v="small" color={C.blue}>
           {plan.reason}
         </T>
+      ) : null}
+      {(plan?.notes ?? routineNote) ? (
+        <Pressable onPress={() => setNoteOpen(!noteOpen)} accessibilityLabel="Hinweis ein- oder ausklappen">
+          <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20 }} numberOfLines={noteOpen ? undefined : 2}>
+            {plan?.notes ?? routineNote}
+          </Text>
+        </Pressable>
       ) : null}
       {carry.map((n) => (
         <Row key={n.id} style={{ backgroundColor: C.warnSoft, borderRadius: R.md, padding: S.sm, alignItems: 'flex-start' }}>

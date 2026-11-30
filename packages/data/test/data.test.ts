@@ -94,7 +94,7 @@ function seed(store: Store, lastSessionDaysAgo: number, now: Date) {
     settings: {},
     notes: null,
   };
-  const routine: RowMap['routines'] = { ...base('rt'), name: 'Ganzkörper', position: 0, notes: null, archived: false };
+  const routine: RowMap['routines'] = { ...base('rt'), name: 'Ganzkörper', position: 0, notes: null, archived: false, external_id: null };
   const re: RowMap['routine_exercises'] = {
     ...base('re'),
     routine_id: 'rt',
@@ -106,7 +106,7 @@ function seed(store: Store, lastSessionDaysAgo: number, now: Date) {
     target_rir: null,
     rest_seconds: 90,
     is_core: true,
-    notes: null,
+    notes: 'Brust raus',
     dropset: null,
     targets: [
       { load: 50, reps: 12 },
@@ -130,6 +130,7 @@ function seed(store: Store, lastSessionDaysAgo: number, now: Date) {
     checkin: null,
     summary: null,
     source: 'hevy',
+    external_id: null,
   };
   const se: RowMap['session_exercises'] = { ...base('se0'), session_id: 's0', exercise_id: 'ex-row', position: 0, superset_group: null, status: 'done', skip_reason: null, feedback: null, notes: 'Griff eng', plan: null };
   const sets: RowMap['set_logs'][] = [12, 11, 9].map((reps, i) => ({
@@ -176,6 +177,7 @@ describe('session flow', () => {
       { load: 50, reps: 10 },
     ]);
     expect(se!.plan!.comeback).toBeNull();
+    expect(se!.plan!.notes).toBe('Brust raus');
     expect(gym.d.lastNote.get('ex-row')?.text).toBe('Griff eng');
 
     for (const reps of [12, 12, 13]) {

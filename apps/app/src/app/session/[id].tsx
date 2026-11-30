@@ -136,6 +136,7 @@ export default function SessionScreen() {
                 lastNote={d.lastNote.get(se.exercise_id)}
                 carry={d.carryNotes.get(se.exercise_id) ?? []}
                 lastPerf={d.performances.get(se.exercise_id)?.[0]}
+                routineNote={se.plan?.routineExerciseId ? gym.store.get('routine_exercises', se.plan.routineExerciseId)?.notes : null}
                 onLogged={onLogged}
                 onMenu={() => setMenuFor(se)}
               />

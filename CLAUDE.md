@@ -22,7 +22,8 @@ Daten in Supabase). UI-Sprache: Deutsch, Anrede „du“.
 | `packages/data` | Zeilentypen, `Store` (In-Memory + KV-Persistenz, Dirty-Tracking), `SyncEngine` (Push-Upsert, Pull per Cursor, Realtime), `Gym` (alle Aktionen), `derive()` (abgeleitete Sicht), Formatierung. |
 | `apps/app` | Expo SDK 58, Expo Router (`src/app`), läuft als Android-App und Web-SPA. |
 | `supabase/migrations` | Schema. Angewendet über das Supabase-MCP (Projekt `kbzgvnapifiuzhopttvw`, eu-central-1). |
-| `scripts/hevy-import.ts` | Einmaliger Import eines Hevy-Exports (schreibt SQL, `user_id` NULL, Claim beim ersten Login). |
+| `scripts/hevy-import.ts` | Erster Import eines Hevy-Exports (schreibt SQL, `user_id` NULL, Claim beim ersten Login). |
+| `scripts/hevy-sync.ts` | Abgleich mit Hevy: neue Übungen, Routinen (Ziele per Engine) und Workouts, idempotent über `external_id`. |
 
 ## Befehle
 
@@ -49,6 +50,17 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
   (Einträge nur direkt in der DB, nie im Repo).
 - `session_exercises.plan` speichert das Ziel des Tages (Wdh.-Bereich, Pause, Ziele, Wiedereinstieg).
   Nach dem Training schreibt `finishSession` neue Ziele in `routine_exercises.targets`.
+
+## Hevy-Abgleich (wenn in Hevy trainiert wurde)
+
+1. Per Hevy-Connector alle Workouts (`get_user_workouts`, alle Seiten) und Routinen (`get_user_routines`) holen,
+   als `workouts.json` (Array) und `routines.json` in einen Ordner **außerhalb des Repos** legen.
+2. DB-Zustand als `db.json` exportieren (SQL siehe Kopf von `scripts/hevy-sync.ts`: user_id, exercises, routines,
+   sessions = vorhandene external_ids, history = Sätze als Tokens).
+3. Für unbekannte Übungen `templates.json` aus `search_hevy_exercises` anlegen (Muskeln, Gerät).
+4. `npx tsx scripts/hevy-sync.ts <ordner> > sync.sql` (mit `SUMMARY=1` Vorschau auf stderr), dann per Supabase-MCP ausführen.
+   Routinen aus dem neuesten Hevy-Ordner werden aktiv, alle anderen archiviert. Ziele: Hevy-Gewicht als Startwert,
+   Wiederholungen aus dem letzten e1RM geschätzt; gleiches Gewicht wie zuletzt → Engine (`nextTargets`).
 
 ## App-Konventionen
 

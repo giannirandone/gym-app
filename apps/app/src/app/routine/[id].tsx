@@ -9,6 +9,11 @@ import { compactTargets } from '@/lib/fmt';
 import { useGym } from '@/lib/gym';
 import { C, S, SUPERSET_LABEL } from '@/lib/theme';
 
+function NoteField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  return <Field label="Hinweis (erscheint im Training)" value={text} onChangeText={setText} onBlur={() => text !== value && onSave(text)} multiline placeholder="z. B. Sitz 3, Supersatz mit …" />;
+}
+
 export default function RoutineEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { d, gym } = useGym();
@@ -61,6 +66,11 @@ export default function RoutineEditor() {
                     .join(' · ')}
                 </T>
                 <T>{weighted ? compactTargets(re.targets, ex.unit) : ''}</T>
+                {re.notes && !expanded ? (
+                  <T v="small" numberOfLines={2}>
+                    {re.notes}
+                  </T>
+                ) : null}
               </Pressable>
               <IconButton name="up" label="Nach oben" onPress={() => gym.moveRoutineExercise(re.id, -1)} color={idx === 0 ? C.surface3 : C.dim} />
               <IconButton name="down" label="Nach unten" onPress={() => gym.moveRoutineExercise(re.id, 1)} color={idx === items.length - 1 ? C.surface3 : C.dim} />
@@ -120,6 +130,7 @@ export default function RoutineEditor() {
                     ) : null}
                   </>
                 ) : null}
+                <NoteField value={re.notes ?? ''} onSave={(notes) => gym.updateRoutineExercise(re.id, { notes: notes.trim() || null })} />
                 <Row>
                   <Button title="Übung ansehen" variant="ghost" onPress={() => router.push(`/exercise/${ex.id}`)} />
                   <Button title="Entfernen" variant="danger" icon="trash" onPress={() => setRemoveRe(re)} />

@@ -94,6 +94,7 @@ export class Gym {
       reason: cb.applies ? cb.reason : reason,
       comeback: cb.applies ? { factor: cb.factor, setsRemoved: cb.setsRemoved, rirBonus: cb.rirBonus } : null,
       dropset: re.dropset,
+      notes: re.notes,
     };
   }
 
@@ -116,6 +117,7 @@ export class Gym {
       checkin,
       summary: null,
       source: 'app',
+      external_id: null,
     };
     const items = routine ? (d.routineItems.get(routine.id) ?? []) : [];
     const chosen = variant === 'short' && items.some((i) => i.is_core) ? items.filter((i) => i.is_core) : items;
@@ -175,6 +177,7 @@ export class Gym {
         reason,
         comeback: null,
         dropset: reRef?.dropset ?? null,
+        notes: reRef?.notes ?? null,
       },
     };
     this.store.put('session_exercises', row);
@@ -409,7 +412,7 @@ export class Gym {
 
   createRoutine(name: string): string {
     const routines = this.store.all('routines');
-    const row = { ...this.base(), name: name.trim() || 'Neue Routine', position: routines.length ? Math.max(...routines.map((r) => r.position)) + 1 : 0, notes: null, archived: false };
+    const row = { ...this.base(), name: name.trim() || 'Neue Routine', position: routines.length ? Math.max(...routines.map((r) => r.position)) + 1 : 0, notes: null, archived: false, external_id: null };
     this.store.put('routines', row);
     return row.id;
   }
