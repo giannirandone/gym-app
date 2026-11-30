@@ -1,34 +1,61 @@
 name: Android smoke test
 
-# Installs the newest released APK on an emulator, launches it and records a screenshot and the log.
+# Builds an x86_64 variant of the release APK, starts it on an emulator and checks
+# that the app is running and shows its first screen. The phone APK (arm64) is built
+# by android.yml from the same commit.
 on:
-  workflow_run:
-    workflows: [Android APK]
-    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - 'apps/app/**'
+      - 'packages/**'
+      - 'package-lock.json'
+      - '.github/workflows/android-smoke.yml'
   workflow_dispatch:
+
+concurrency:
+  group: android-smoke-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   smoke:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: '1'
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - run: npm ci
+
+      - name: Generate native Android project
+        working-directory: apps/app
+        run: npx expo prebuild --platform android --no-install
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK (x86_64 for the emulator)
+        working-directory: apps/app/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Download newest APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          url=$(gh api repos/${{ github.repository }}/releases/latest --jq '.assets[] | select(.name=="gym-app.apk") | .url')
-          gh api "$url" -H "Accept: application/octet-stream" > app.apk
-          ls -la app.apk
 
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -38,15 +65,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb shell getprop ro.product.cpu.abilist
-            adb install -r app.apk
+            adb install -r apps/app/android/app/build/outputs/apk/release/app-release.apk
             adb logcat -c
             adb shell monkey -p de.giannirandone.gym -c android.intent.category.LAUNCHER 1
-            sleep 45
+            sleep 40
             adb exec-out screencap -p > launch.png
-            adb shell pidof de.giannirandone.gym && echo "APP RUNNING" || echo "APP NOT RUNNING"
-            adb logcat -d -v brief ReactNativeJS:V ReactNative:V AndroidRuntime:E Expo:V *:S > logcat.txt || true
-            cat logcat.txt | tail -150
+            adb shell uiautomator dump /sdcard/ui.xml || true
+            adb shell cat /sdcard/ui.xml > ui.xml || true
+            echo "---- visible texts ----"; grep -o 'text="[^"]*"' ui.xml | grep -v 'text=""' | head -40 || true
+            adb logcat -d -v brief ReactNativeJS:V ReactNative:V AndroidRuntime:E *:S > logcat.txt || true
+            echo "---- logcat ----"; tail -120 logcat.txt
+            adb shell pidof de.giannirandone.gym && echo "APP RUNNING" || (echo "APP NOT RUNNING"; exit 1)
+            grep -q 'Anmelden' ui.xml && echo "LOGIN SCREEN OK" || (echo "LOGIN SCREEN MISSING"; exit 1)
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -54,4 +84,5 @@ jobs:
           name: smoke
           path: |
             launch.png
+            ui.xml
             logcat.txt
