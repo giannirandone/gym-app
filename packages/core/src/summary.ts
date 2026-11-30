@@ -98,13 +98,14 @@ export function summarizeSession(input: {
     const label = MUSCLE_DE[m] ?? m;
     const d = gaps.get(m);
     const title = d == null ? `${label}: bisher nie trainiert` : `${label}: seit ${Math.floor(d / 7)} Wochen ohne Satz`;
-    recs.push({ id: `gap-${m}`, priority: d == null ? 70 : 80, kind: 'training', title, why: `${label} gehört zu den Schwerpunkten für einen athletischen Look. Übung ergänzen? Die Auswahl entscheidest du, gern mit Claude.` });
+    recs.push({ id: `gap-${m}`, priority: d == null ? 70 : 80, kind: 'training', title, why: 'Einer deiner Schwerpunkte für einen athletischen Look. Übung ergänzen? Die Auswahl entscheidest du, gern mit Claude.' });
   }
 
   // stagnation
   for (const p of session.performances) {
     const m = meta.get(p.exerciseId);
     if (!m || m.trackingType !== 'weight_reps') continue;
+    if (!p.sets.some(isWorkSet)) continue; // not done today: no verdict
     const series = [p, ...performancesOf(earlier, p.exerciseId)].map((x) => bestE1rm(x.sets)).filter((x): x is number => x != null);
     if (series.length < 4) continue;
     const recent = Math.max(...series.slice(0, 3));

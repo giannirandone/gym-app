@@ -1,0 +1,56 @@
+import type { ExpoConfig } from 'expo/config';
+
+// versionCode must grow with every build, CI passes the run number
+const build = Number(process.env.BUILD_NUMBER ?? '1') || 1;
+const baseUrl = process.env.EXPO_BASE_URL ?? '';
+
+const config: ExpoConfig = {
+  name: 'Gym',
+  slug: 'gym-app',
+  version: '1.0.0',
+  orientation: 'portrait',
+  scheme: 'gymapp',
+  userInterfaceStyle: 'dark',
+  icon: './assets/icon.png',
+  backgroundColor: '#0B0E13',
+  android: {
+    package: 'de.giannirandone.gym',
+    versionCode: build,
+    adaptiveIcon: {
+      foregroundImage: './assets/adaptive-icon.png',
+      backgroundColor: '#11151C',
+    },
+    softwareKeyboardLayoutMode: 'resize',
+    predictiveBackGestureEnabled: false,
+    permissions: ['VIBRATE'],
+  },
+  web: {
+    output: 'single',
+    favicon: './assets/favicon.png',
+    name: 'Gym',
+    shortName: 'Gym',
+    themeColor: '#0B0E13',
+    backgroundColor: '#0B0E13',
+  },
+  plugins: [
+    'expo-router',
+    'expo-sqlite',
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#0B0E13',
+        image: './assets/splash-icon.png',
+        imageWidth: 140,
+      },
+    ],
+  ],
+  experiments: {
+    typedRoutes: false,
+    ...(baseUrl ? { baseUrl } : {}),
+  },
+  extra: {
+    build,
+  },
+};
+
+export default config;

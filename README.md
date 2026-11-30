@@ -3,7 +3,10 @@
 Persönliche Trainings-App: loggt Training wie Hevy, rechnet die Progression selbst
 (Doppelprogression, Wiedereinstieg nach Pausen, Dropsätze, Plausibilitätscheck) und
 gibt nach jeder Einheit Empfehlungen. Android-App und Webversion aus einer Codebasis,
-Daten synchron über Supabase.
+Daten live synchron über Supabase.
+
+- **APK (neueste):** https://github.com/giannirandone/gym-app/releases/latest/download/gym-app.apk
+- **Web:** https://giannirandone.github.io/gym-app/
 
 | Teil | Ort |
 | --- | --- |
@@ -19,4 +22,5 @@ npm test            # Engine- und Daten-Tests
 npm run web         # Webversion lokal
 ```
 
-Die APK baut GitHub Actions (`.github/workflows/android.yml`), die Webversion wird bei jedem Push veröffentlicht.
+Die APK baut GitHub Actions (`.github/workflows/android.yml`), die Webversion geht bei jedem Push auf GitHub Pages.
+Details für die Weiterentwicklung: `CLAUDE.md`.

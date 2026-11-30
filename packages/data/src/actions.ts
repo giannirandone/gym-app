@@ -306,7 +306,7 @@ export class Gym {
           dec = { targets: se.plan.baseTargets, ruleId: 'comeback-return', ruleVersion: 1, reason: 'Wiedereinstieg geschafft: zurück auf die Ziele von vor der Pause.', inputs: {} };
         }
         if (!dec.targets.length) continue;
-        next.push({ exerciseId: perf.exerciseId, before: re.targets, after: dec.targets, reason: dec.reason, ruleId: dec.ruleId });
+        next.push({ exerciseId: perf.exerciseId, before: se?.plan?.targets ?? re.targets, after: dec.targets, reason: dec.reason, ruleId: dec.ruleId });
         this.store.patch('routine_exercises', re.id, { targets: dec.targets, targets_reason: dec.reason });
       }
     }
@@ -538,7 +538,9 @@ export class Gym {
 
   ensureSettings(): void {
     if (this.store.all('user_settings').length) return;
-    this.store.put('user_settings', { ...this.base(), weekly_goal: 2, gamification: true, height_cm: null, prefs: {} });
+    // id = user id: two devices creating settings at the same time end up with the same row
+    const base = this.base();
+    this.store.put('user_settings', { ...base, id: this.userId() ?? base.id, weekly_goal: 2, gamification: true, height_cm: null, prefs: {} });
   }
 
   updateSettings(changes: Partial<{ weekly_goal: number; gamification: boolean; height_cm: number | null; prefs: Record<string, unknown> }>): void {
