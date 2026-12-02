@@ -225,10 +225,11 @@ export const BAND_COLOR: Record<VolumeBand, string> = {
   low: C.bad + 'aa',
   moderate: C.warn + 'aa',
   target: C.good + 'cc',
+  high: C.blue + 'cc',
 };
 
 export const DAY_COLOR: Record<DayColor, string> = {
-  blue: C.blue + 'dd',
+  blue: BAND_COLOR.high,
   green: BAND_COLOR.target,
   yellow: BAND_COLOR.moderate,
   red: BAND_COLOR.low,
@@ -460,7 +461,7 @@ export function CalendarHeatmap({
 
 /**
  * Octagon of hard sets per week across eight body areas. Background zones in the volume colors:
- * red inside 4, yellow up to 10, green beyond. The dashed line is the comparison (two weeks earlier).
+ * red inside 4, yellow up to 10, green up to 18.5, blue beyond. The dashed line is the comparison.
  */
 export function Radar({
   keys,
@@ -484,7 +485,7 @@ export function Radar({
   const R0 = size / 2 - pad;
   const vals = keys.map((k) => values[k] ?? 0);
   const cmp = compare ? keys.map((k) => compare[k] ?? 0) : [];
-  const max = Math.max(16, ...vals.map((v) => v * 1.12), ...cmp.map((v) => v * 1.12));
+  const max = Math.max(22, ...vals.map((v) => v * 1.12), ...cmp.map((v) => v * 1.12));
   const ang = (i: number) => -Math.PI / 2 + (i * 2 * Math.PI) / n;
   const pt = (i: number, v: number) => {
     const r = (R0 * Math.min(v, max)) / max;
@@ -496,7 +497,8 @@ export function Radar({
 
   return (
     <Svg width={size} height={size}>
-      <Polygon points={ring(max)} fill={C.good + '1c'} stroke={C.border} strokeWidth={1} />
+      <Polygon points={ring(max)} fill={C.blue + '1c'} stroke={C.border} strokeWidth={1} />
+      <Polygon points={ring(18.5)} fill={C.good + '1c'} stroke={C.border} strokeWidth={1} strokeDasharray="4,3" />
       <Polygon points={ring(10)} fill={C.warn + '22'} stroke={C.border} strokeWidth={1} strokeDasharray="4,3" />
       <Polygon points={ring(4)} fill={C.bad + '26'} stroke={C.border} strokeWidth={1} strokeDasharray="4,3" />
       {keys.map((_, i) => {
@@ -508,6 +510,9 @@ export function Radar({
       </SvgText>
       <SvgText x={cx + 4} y={pt(0, 10)[1] + 10} fill={C.faint} fontSize={9} fontFamily="sans-serif">
         10
+      </SvgText>
+      <SvgText x={cx + 4} y={pt(0, 18.5)[1] + 10} fill={C.faint} fontSize={9} fontFamily="sans-serif">
+        19
       </SvgText>
       {compare ? <Polygon points={poly(cmp)} fill="none" stroke={C.dim} strokeWidth={1.5} strokeDasharray="5,4" /> : null}
       <Polygon points={poly(vals)} fill={C.accent + '40'} stroke={C.accent} strokeWidth={2.5} strokeLinejoin="round" />

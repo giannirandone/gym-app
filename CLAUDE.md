@@ -17,8 +17,9 @@ aus einer Expo-Codebasis, Daten in Supabase. Sprachen Deutsch (Anrede „du“) 
 - Gleiche Übung, gleiche Werte: Nach einer Session rechnet jede aktive Routine mit dieser Übung von der neuen
   Leistung aus weiter, in ihrem eigenen Wdh.-Bereich (Entscheidung vom 02.12.2026). Varianten mit anderem
   Gewicht (Griff, Fußstellung) sind eigene Übungen.
-- Farben sind eine Sprache: Volumen je Muskel rot unter 4, gelb 4–9, grün ab 10 harten Sätzen pro Woche
-  (Giannis Festlegung). Trainingstage nutzen dieselbe Palette plus Blau: blau alles geschafft, grün ab 95 % und
+- Farben sind eine Sprache: Volumen je Muskel rot unter 4, gelb 4–9, grün 10–18, blau ab 19 harten Sätzen pro
+  Woche; jede Grenze ist ein messbarer Wachstumsschritt der Dosis-Wirkungs-Meta-Regression (Pelland et al. 2025:
+  Mindestdosis ≈ 4, dann +6, +8,5 Sätze; Entscheidung vom 03.12.2026). Trainingstage nutzen dieselbe Palette: blau alles geschafft, grün ab 95 % und
   jede Übung 2 Sätze, gelb weniger (auch ein halbes Training), rot unter einem Drittel, ohne Plan unter 4 Sätzen
   oder Termin verstrichen. Stern = neues Höchstgewicht im Wdh.-Bereich (`days.ts`).
 - Bewertungen messen zuerst am eigenen Ziel (V-Taper statt Normwert, Hebel für eigene Ziele vorn);

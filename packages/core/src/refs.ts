@@ -43,6 +43,12 @@ export const REFS = {
     source: 'Int J Obes 26(7):953–960',
     url: 'https://pubmed.ncbi.nlm.nih.gov/12080449/',
   },
+  dose: {
+    short: 'Pelland et al. 2025',
+    title: 'The Resistance Training Dose Response: Meta-Regressions Exploring the Effects of Weekly Volume and Frequency on Muscle Hypertrophy and Strength Gains',
+    source: 'Sports Med 56:481–505',
+    url: 'https://doi.org/10.1007/s40279-025-02344-w',
+  },
   recovery: {
     short: 'Garber et al. 2011 (ACSM)',
     title: 'Quantity and quality of exercise for developing and maintaining cardiorespiratory, musculoskeletal, and neuromotor fitness in apparently healthy adults',

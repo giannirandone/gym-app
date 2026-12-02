@@ -42,7 +42,7 @@ export default function Analysis() {
   const wide = width >= 1000;
   const levers = useLevers(3);
   const goals = useGoalEvals();
-  const refsUsed = new Set<RefKey>(['volume']);
+  const refsUsed = new Set<RefKey>(['dose', 'volume']);
   levers.forEach((l) => l.ref && refsUsed.add(l.ref));
 
   // ---------------------------------------------------------------- volume per muscle (calendar weeks)
@@ -83,7 +83,7 @@ export default function Analysis() {
   };
   const heatLegend = (
     <Row wrap gap={S.md}>
-      {(['low', 'moderate', 'target', 'none'] as const).map((b) => (
+      {(['low', 'moderate', 'target', 'high', 'none'] as const).map((b) => (
         <LegendItem key={b} color={BAND_COLOR[b]} label={t(`band.${b}`)} />
       ))}
     </Row>
@@ -301,7 +301,7 @@ export default function Analysis() {
       {heatView(8)}
       {heatLegend}
       <T v="small">{t('analysis.volumeHow')}</T>
-      <RefLink k="volume" />
+      <RefLink k="dose" />
     </ChartSection>
   );
 

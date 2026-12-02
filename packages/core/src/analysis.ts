@@ -57,22 +57,26 @@ export function weeklyMuscleSets(records: SessionRecord[], meta: Map<string, Exe
   return { weekStarts, rows };
 }
 
-export type VolumeBand = 'none' | 'low' | 'moderate' | 'target';
-
-/** Thresholds for hard sets per muscle and week (red below LOW, yellow below TARGET, green from TARGET). */
-export const VOLUME_LOW = 4;
-export const VOLUME_TARGET = 10;
+export type VolumeBand = 'none' | 'low' | 'moderate' | 'target' | 'high';
 
 /**
- * Bands for hard sets per muscle and week: red below 4, yellow 4 to 9, green from 10 (Gianni's
- * thresholds, 01.12.2026). 10 or more sets grew muscle more than fewer than 5 (Schoenfeld et al. 2017).
- * 'none' = no set at all; whether that counts as red is up to the view (focus muscles: yes).
+ * Band limits in hard sets per muscle and week, counted fractionally (main muscle 1, secondary 0.5).
+ * Each limit is one more detectable step of growth in the dose-response meta-regression of Pelland et
+ * al. 2025: the minimum effective dose is about 4 sets, the next detectable step needs about 6 more
+ * sets (10), the one after that about 8.5 more (18.5). Beyond that growth still rises on average, with
+ * smaller returns per set, and above about 25 sets there are few studies.
  */
+export const VOLUME_LOW = 4;
+export const VOLUME_TARGET = 10;
+export const VOLUME_HIGH = 18.5;
+
+/** red below 4, yellow 4 to 9, green 10 to 18, blue from 19 ('none' = no set; the view decides). */
 export function volumeBand(setsPerWeek: number): VolumeBand {
   if (setsPerWeek <= 0) return 'none';
   if (setsPerWeek < VOLUME_LOW) return 'low';
   if (setsPerWeek < VOLUME_TARGET) return 'moderate';
-  return 'target';
+  if (setsPerWeek < VOLUME_HIGH) return 'target';
+  return 'high';
 }
 
 /** ISO 8601 calendar week of a local date ("KW 47"). */

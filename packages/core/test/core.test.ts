@@ -188,13 +188,15 @@ describe('1.1 engine', () => {
     expect(r.reason).toBe('After being ill: 90 % load, target RIR plus 1.');
     setLang('de');
   });
-  it('volume bands: red below 4, yellow 4 to 9, green from 10', () => {
+  it('volume bands follow the detectable steps of the dose response: 4, 10, 18.5', () => {
     expect(volumeBand(0)).toBe('none');
     expect(volumeBand(3.5)).toBe('low');
     expect(volumeBand(4)).toBe('moderate');
     expect(volumeBand(9.5)).toBe('moderate');
     expect(volumeBand(10)).toBe('target');
-    expect(volumeBand(24)).toBe('target');
+    expect(volumeBand(18)).toBe('target');
+    expect(volumeBand(18.5)).toBe('high');
+    expect(volumeBand(24)).toBe('high');
   });
   it('heatmap and levers: a focus muscle below 10 sets comes first', () => {
     const meta = new Map<string, ExerciseMeta>([['vt', machine('vt', 5, 'kg', 'lats')]]);
