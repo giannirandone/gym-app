@@ -6,6 +6,7 @@ import { weekKey } from './streak';
 import { muscleName, num, tr } from './i18n';
 import type { RefKey } from './refs';
 import { RATE_RANGE, type Phase, type Rate } from './body';
+import type { GoalSpec } from './goals';
 
 const DAY = 86400000;
 
@@ -56,18 +57,32 @@ export function weeklyMuscleSets(records: SessionRecord[], meta: Map<string, Exe
   return { weekStarts, rows };
 }
 
-export type VolumeBand = 'none' | 'low' | 'moderate' | 'target' | 'high';
+export type VolumeBand = 'none' | 'low' | 'moderate' | 'target';
+
+/** Thresholds for hard sets per muscle and week (red below LOW, yellow below TARGET, green from TARGET). */
+export const VOLUME_LOW = 4;
+export const VOLUME_TARGET = 10;
 
 /**
- * Bands for hard sets per muscle and week. 10 or more sets grew muscle more than fewer sets
- * (Schoenfeld et al. 2017); above 20 the data get thin, so "high" is a note, not a warning.
+ * Bands for hard sets per muscle and week: red below 4, yellow 4 to 9, green from 10 (Gianni's
+ * thresholds, 01.12.2026). 10 or more sets grew muscle more than fewer than 5 (Schoenfeld et al. 2017).
+ * 'none' = no set at all; whether that counts as red is up to the view (focus muscles: yes).
  */
 export function volumeBand(setsPerWeek: number): VolumeBand {
   if (setsPerWeek <= 0) return 'none';
-  if (setsPerWeek < 5) return 'low';
-  if (setsPerWeek < 10) return 'moderate';
-  if (setsPerWeek <= 20) return 'target';
-  return 'high';
+  if (setsPerWeek < VOLUME_LOW) return 'low';
+  if (setsPerWeek < VOLUME_TARGET) return 'moderate';
+  return 'target';
+}
+
+/** ISO 8601 calendar week of a local date ("KW 47"). */
+export function isoWeek(at: string | Date): { year: number; week: number } {
+  const d = typeof at === 'string' ? new Date(at) : at;
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const start = Date.UTC(t.getUTCFullYear(), 0, 1);
+  return { year: t.getUTCFullYear(), week: Math.ceil(((t.getTime() - start) / DAY + 1) / 7) };
 }
 
 export interface ExerciseTrend {
@@ -145,7 +160,25 @@ export interface Lever {
   why: string;
   action: string;
   ref: RefKey | null;
+  /** title of your own goal this lever serves, if any */
+  goal: string | null;
 }
+
+/** Your goals as far as levers can use them. */
+export interface LeverGoal {
+  title: string;
+  spec: GoalSpec;
+}
+
+/** Muscles a goal depends on: volume goals name one, a V-taper needs shoulders and back width. */
+export function goalMuscles(spec: GoalSpec): string[] {
+  if (spec.kind === 'volume') return [spec.muscle];
+  if (spec.kind === 'vtaper') return ['shoulders', 'lats'];
+  return [];
+}
+
+/** Goals score higher: a lever that serves one of your goals comes first among equals. */
+const GOAL_BONUS = 15;
 
 export interface LeverInput {
   records: SessionRecord[];
@@ -156,6 +189,7 @@ export interface LeverInput {
   nowIso: string;
   phase?: Phase | null;
   weightRate?: Rate | null;
+  goals?: LeverGoal[];
 }
 
 /**
@@ -166,7 +200,11 @@ export interface LeverInput {
  */
 export function levers(input: LeverInput, limit = 3): Lever[] {
   const { records, meta, nowIso, weeklyGoal } = input;
-  const focus = input.focus?.length ? input.focus : DEFAULT_FOCUS;
+  const goals = input.goals ?? [];
+  const goalFor = (pred: (g: LeverGoal) => boolean) => goals.find(pred)?.title ?? null;
+  const muscleGoal = (m: string) => goalFor((g) => goalMuscles(g.spec).includes(m));
+  const baseFocus = input.focus?.length ? input.focus : DEFAULT_FOCUS;
+  const focus = [...new Set([...baseFocus, ...goals.flatMap((g) => goalMuscles(g.spec))])];
   const out: Lever[] = [];
 
   // volume in focus muscles (average of the last 4 completed weeks), one lever for all of them
@@ -174,22 +212,24 @@ export function levers(input: LeverInput, limit = 3): Lever[] {
   const avg = new Map(rows.map((r) => [r.muscle, r.avg4]));
   const trained = records.some((r) => Date.parse(r.startedAt) >= Date.parse(nowIso) - 28 * DAY);
   if (trained) {
+    // muscles behind one of your goals come first, then the largest gap
     const low = focus
-      .map((m) => ({ m, sets: avg.get(m) ?? 0 }))
-      .filter((x) => x.sets < 10)
-      .sort((a, b) => a.sets - b.sets || a.m.localeCompare(b.m));
+      .map((m) => ({ m, sets: avg.get(m) ?? 0, goal: muscleGoal(m) }))
+      .filter((x) => x.sets < VOLUME_TARGET)
+      .sort((a, b) => Number(!!b.goal) - Number(!!a.goal) || a.sets - b.sets || a.m.localeCompare(b.m));
     if (low.length) {
       const first = low[0]!;
-      const missing = Math.ceil(10 - first.sets);
+      const missing = Math.ceil(VOLUME_TARGET - first.sets);
       const list = low.slice(0, 5).map((x) => `${muscleName(x.m)} ${num(x.sets, 1)}`).join(' · ');
       out.push({
         id: 'volume',
         kind: 'volume',
-        score: 60 + missing * 3,
+        score: 60 + missing * 3 + (first.goal ? GOAL_BONUS : 0),
         title: low.length === 1 ? tr('lever.volume.title', { muscle: muscleName(first.m), sets: num(first.sets, 1) }) : tr('lever.volumeMany.title', { n: low.length }),
         why: low.length === 1 ? tr('lever.volume.why') : tr('lever.volumeMany.why', { list }),
         action: tr('lever.volume.action', { muscle: muscleName(first.m), missing }),
         ref: 'volume',
+        goal: first.goal,
       });
     }
   }
@@ -202,7 +242,8 @@ export function levers(input: LeverInput, limit = 3): Lever[] {
     if (!recent.length || perfs.length < 4) continue;
     const t = exerciseTrend(exerciseId, perfs, nowIso);
     if (t.sinceBest >= 3) {
-      out.push({ id: `stall-${exerciseId}`, kind: 'stall', score: 50 + t.sinceBest, title: tr('lever.stall.title', { name: m.name, n: t.sinceBest }), why: tr('lever.stall.why'), action: tr('lever.stall.action'), ref: null });
+      const goal = goalFor((g) => g.spec.kind === 'lift' && g.spec.exerciseId === exerciseId);
+      out.push({ id: `stall-${exerciseId}`, kind: 'stall', score: 50 + t.sinceBest + (goal ? GOAL_BONUS : 0), title: tr('lever.stall.title', { name: m.name, n: t.sinceBest }), why: tr('lever.stall.why'), action: tr('lever.stall.action'), ref: null, goal });
     }
   }
 
@@ -214,14 +255,15 @@ export function levers(input: LeverInput, limit = 3): Lever[] {
   if (firstEver != null && firstEver < from) {
     const avgPerWeek = inWindow / 4;
     if (avgPerWeek < weeklyGoal - 0.25) {
-      out.push({ id: 'adherence', kind: 'adherence', score: 55 + (weeklyGoal - avgPerWeek) * 10, title: tr('lever.adherence.title', { avg: num(avgPerWeek, 1), goal: weeklyGoal }), why: tr('lever.adherence.why'), action: tr('lever.adherence.action'), ref: 'volume' });
+      const goal = goalFor((g) => g.spec.kind === 'habit');
+      out.push({ id: 'adherence', kind: 'adherence', score: 55 + (weeklyGoal - avgPerWeek) * 10 + (goal ? GOAL_BONUS : 0), title: tr('lever.adherence.title', { avg: num(avgPerWeek, 1), goal: weeklyGoal }), why: tr('lever.adherence.why'), action: tr('lever.adherence.action'), ref: 'volume', goal });
     }
   }
 
   // effort: share of sets with 4+ reps in reserve
   const eff = effortShare(records, nowIso);
   if (eff && eff.pctFar >= 30) {
-    out.push({ id: 'effort', kind: 'effort', score: 45 + eff.pctFar / 5, title: tr('lever.effort.title', { pct: eff.pctFar }), why: tr('lever.effort.why'), action: tr('lever.effort.action'), ref: 'failure' });
+    out.push({ id: 'effort', kind: 'effort', score: 45 + eff.pctFar / 5, title: tr('lever.effort.title', { pct: eff.pctFar }), why: tr('lever.effort.why'), action: tr('lever.effort.action'), ref: 'failure', goal: null });
   }
 
   // body weight rate vs phase
@@ -231,10 +273,12 @@ export function levers(input: LeverInput, limit = 3): Lever[] {
     const r = input.phase === 'bulk' ? rate.pctPerWeek : -rate.pctPerWeek;
     const show = Math.abs(rate.pctPerWeek);
     const title = tr(rate.pctPerWeek >= 0 ? 'lever.rate.bulk.title' : 'lever.rate.cut.title', { rate: num(show, 2) });
-    if (input.phase === 'bulk' && r > hi) out.push({ id: 'rate', kind: 'rate', score: 40, title, why: tr('lever.rate.fast.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'bulk' });
-    else if (input.phase === 'bulk' && r < lo) out.push({ id: 'rate', kind: 'rate', score: 35, title, why: tr('lever.rate.slow.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'bulk' });
-    else if (input.phase === 'cut' && r > hi) out.push({ id: 'rate', kind: 'rate', score: 45, title, why: tr('lever.rate.cutFast.why', { hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'cut' });
-    else if (input.phase === 'cut' && r < lo) out.push({ id: 'rate', kind: 'rate', score: 30, title, why: tr('lever.rate.slow.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'cut' });
+    const goal = goalFor((g) => (g.spec.kind === 'body' && (g.spec.metric === 'weight' || g.spec.metric === 'waist')) || g.spec.kind === 'vtaper');
+    const bonus = goal ? GOAL_BONUS : 0;
+    if (input.phase === 'bulk' && r > hi) out.push({ id: 'rate', kind: 'rate', score: 40 + bonus, title, why: tr('lever.rate.fast.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'bulk', goal });
+    else if (input.phase === 'bulk' && r < lo) out.push({ id: 'rate', kind: 'rate', score: 35 + bonus, title, why: tr('lever.rate.slow.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'bulk', goal });
+    else if (input.phase === 'cut' && r > hi) out.push({ id: 'rate', kind: 'rate', score: 45 + bonus, title, why: tr('lever.rate.cutFast.why', { hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'cut', goal });
+    else if (input.phase === 'cut' && r < lo) out.push({ id: 'rate', kind: 'rate', score: 30 + bonus, title, why: tr('lever.rate.slow.why', { lo: num(lo, 2), hi: num(hi, 2) }), action: tr('lever.rate.action'), ref: 'cut', goal });
   }
 
   return out.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildImport, guessColumns, Gym, parseCsv, parseDateCell, Store, SyncEngine, TABLES, type KV, type RowMap, type TableName } from '../src';
+import { buildImport, guessColumns, Gym, parseCsv, parseDateCell, Store, SyncEngine, TABLES, trainingDayInfo, localDate, type KV, type RowMap, type TableName } from '../src';
 
 // ------------------------------------------------------------------ helpers
 
@@ -369,3 +369,55 @@ describe('1.1 data', () => {
     expect(store.all('routines')).toHaveLength(0);
   });
 });
+
+describe('1.2: one exercise, all routines; days; next session', () => {
+  it('a session moves the same exercise on in every active routine', () => {
+    const { gym, store, advance } = setup(3);
+    const ts = new Date(2026, 9, 1).toISOString();
+    const base = (id: string) => ({ id, user_id: UID, created_at: ts, updated_at: ts, deleted_at: null });
+    store.applyRemote('routines', [{ ...base('rc'), name: 'C · Oberkörper 2', position: 1, notes: null, archived: false, external_id: null }]);
+    store.applyRemote('routine_exercises', [
+      { ...base('rec'), routine_id: 'rc', exercise_id: 'ex-row', position: 0, superset_group: null, rep_min: 10, rep_max: 15, target_rir: null, rest_seconds: 90, is_core: true, notes: null, dropset: null, targets_updated_at: null, targets: [{ load: 45, reps: 10 }, { load: 45, reps: 10 }], targets_reason: null },
+    ]);
+    const sid = gym.startSession('rt');
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    for (const reps of [12, 12, 12]) gym.logSet(se!.id, { load: 50, unit: 'kg', reps });
+    advance(30);
+    const summary = gym.finishSession(sid)!;
+    // A: all at the top -> next step; C (10-15): 12 reps are inside its range -> one more rep, from 50 kg
+    expect(store.get('routine_exercises', 're')!.targets.every((t) => t.load === 55)).toBe(true);
+    const c = store.get('routine_exercises', 'rec')!;
+    expect(c.targets.map((t) => t.load)).toEqual([50, 50]);
+    expect(c.targets_reason).toContain('Aus Ganzkörper:');
+    expect(summary.next.find((n) => n.routineId === 'rc')).toBeTruthy();
+  });
+
+  it('day colors and the star', () => {
+    const { gym, advance } = setup(3);
+    const sid = gym.startSession('rt');
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    for (const reps of [10, 10, 10]) gym.logSet(se!.id, { load: 55, unit: 'kg', reps });
+    advance(30);
+    gym.finishSession(sid);
+    const days = trainingDayInfo(gym.d);
+    const today = days.get(localDate(new Date(2026, 10, 30)))!;
+    expect(today.color).toBe('blue'); // 3 of 3 planned sets
+    expect(today.increases[0]?.load).toBe(55); // 55 kg x 10 beats 50 kg in the range 8-12
+    const before = [...days.values()].find((x) => x.date !== today.date)!;
+    expect(before.increases).toHaveLength(0); // first time: nothing to beat
+  });
+
+  it('next session waits two days for the muscles of the next routine', () => {
+    const { gym, advance } = setup(3);
+    const sid = gym.startSession('rt');
+    const [se] = gym.d.sessionExercises.get(sid)!;
+    gym.logSet(se!.id, { load: 50, unit: 'kg', reps: 12 });
+    advance(30);
+    const summary = gym.finishSession(sid)!;
+    // only one routine: it trains the upper back again -> Wednesday 19:00 after Monday
+    const start = new Date(summary.suggestion!.start);
+    expect(start.getDay()).toBe(3);
+    expect(summary.suggestion!.waitFor).toEqual(['upper_back']);
+  });
+});
+

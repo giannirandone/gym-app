@@ -2,7 +2,10 @@
 
 Prüft Login, Einführung, Training mit Sätzen, Zeiten, Kürzer trainieren, Abschluss, Sync, alle Tabs,
 Einstellungen, Ziele, Import, Erfolge sowie helles Design auf Englisch und die Desktop-Ansicht der Analyse
-gegen einen nachgebauten Supabase-Server (`fake.cjs`, Daten aus `seed.json` plus synthetische Gewichtswerte).
+gegen einen nachgebauten Supabase-Server (`fake.cjs`, Daten aus `seed.json` plus synthetischer Verlauf über
+26 Wochen, eine zweite Routine mit gemeinsamen Übungen, Gewicht, Schulter- und Taillenmaße). Seit 1.2 auch:
+Hover in der Heatmap, Oktagon-Regler, Trainingstage mit Stern, Vergrößern, V-Taper und dass eine Session die
+Ziele derselben Übung in der anderen Routine nachzieht.
 
 ```bash
 cd apps/app

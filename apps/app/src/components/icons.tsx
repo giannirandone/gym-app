@@ -42,7 +42,9 @@ export type IconName =
   | 'moon'
   | 'undo'
   | 'link'
-  | 'grid';
+  | 'grid'
+  | 'expand'
+  | 'radar';
 
 const PATHS: Record<IconName, string> = {
   home: 'M3.5 11 12 4l8.5 7v8.5a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z',
@@ -86,6 +88,8 @@ const PATHS: Record<IconName, string> = {
   undo: 'M9 14.5 4 9.5l5-5 M4 9.5h10.5a5.5 5.5 0 0 1 0 11H11',
   link: 'M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.6 1.6 M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.6-1.6',
   grid: 'M4.5 4.5h6v6h-6z M13.5 4.5h6v6h-6z M4.5 13.5h6v6h-6z M13.5 13.5h6v6h-6z',
+  expand: 'M4 9.5V4h5.5 M14.5 4H20v5.5 M20 14.5V20h-5.5 M9.5 20H4v-5.5',
+  radar: 'M12 3l6.4 2.6L21 12l-2.6 6.4L12 21l-6.4-2.6L3 12l2.6-6.4z M12 8l3 4-3 4-3.5-4z',
 };
 
 const FILLED: Partial<Record<IconName, boolean>> = { starFilled: true, play: true, bolt: false };

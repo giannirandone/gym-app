@@ -175,30 +175,83 @@ const parseHm = (s: string, fallback: number) => {
   return m ? Number(m[1]) + Number(m[2]) / 60 : fallback;
 };
 
-/** Suggest the next session: after the recovery window, at your standard time for that kind of day. */
+/**
+ * Rest per muscle before it is trained hard again, in calendar days: ACSM recommends at least 48 h
+ * between sessions for any single muscle group (Garber et al. 2011). Monday evening -> Wednesday.
+ */
+export const RECOVERY_DAYS = 2;
+
+export interface RecoveryInfo {
+  /** end of the session in which each muscle last got a hard set as main muscle (ISO) */
+  lastHard: Map<string, string>;
+  /** main muscles of the next routine */
+  next: string[];
+  nextTitle?: string | null;
+}
+
+export interface NextSessionSuggestion {
+  start: string;
+  alternatives: string[];
+  reason: string;
+  /** muscles that set the date, empty if none had to wait */
+  waitFor: string[];
+}
+
+/**
+ * Suggest the next session at your standard time. With the muscles of the last sessions and of the
+ * next routine: a muscle trained hard rests two calendar days, other muscles may go the next day
+ * (never twice on one day). Without them: a flat 48 h.
+ */
 export function suggestNextSession(
   lastEndIso: string,
   nowIso: string,
-  opts: { recoveryHours?: number; schedule?: ScheduleDefaults } = {},
-): { start: string; alternatives: string[]; reason: string } {
-  const recovery = opts.recoveryHours ?? 48;
+  opts: { recoveryHours?: number; schedule?: ScheduleDefaults; recovery?: RecoveryInfo | null } = {},
+): NextSessionSuggestion {
   const sch = opts.schedule ?? DEFAULT_SCHEDULE;
   const wkHour = parseHm(sch.weekday, 19);
   const weHour = parseHm(sch.weekend, 16);
-  const earliest = Math.max(new Date(lastEndIso).getTime() + recovery * 3600000, new Date(nowIso).getTime() + 1800000);
   const slotOn = (day: Date) => {
     const d = new Date(day);
     const h = d.getDay() === 0 || d.getDay() === 6 ? weHour : wkHour;
     d.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0);
     return d;
   };
-  let first = slotOn(new Date(earliest));
-  if (first.getTime() < earliest) first = slotOn(new Date(first.getTime() + 86400000));
-  const alt1 = slotOn(new Date(first.getTime() + 86400000));
-  const alt2 = slotOn(new Date(first.getTime() + 2 * 86400000));
-  return {
-    start: first.toISOString(),
-    alternatives: [alt1.toISOString(), alt2.toISOString()],
-    reason: tr('suggest.reason', { h: recovery, wk: sch.weekday, we: sch.weekend }),
+  const midnight = (t: number, plusDays = 0) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plusDays).getTime();
   };
+  const notBefore = new Date(nowIso).getTime() + 1800000;
+  const times = { wk: sch.weekday, we: sch.weekend };
+
+  let earliest: number;
+  let reason: string;
+  let waitFor: string[] = [];
+  const rec = opts.recovery;
+  if (rec && rec.next.length) {
+    const nextDay = midnight(Date.parse(lastEndIso), 1);
+    const waits: { m: string; day: number }[] = [];
+    for (const m of new Set(rec.next)) {
+      const at = rec.lastHard.get(m);
+      if (at) waits.push({ m, day: midnight(Date.parse(at), RECOVERY_DAYS) });
+    }
+    const day = Math.max(nextDay, ...waits.map((w) => w.day));
+    waitFor = day > nextDay ? waits.filter((w) => w.day === day).map((w) => w.m) : [];
+    earliest = Math.max(day, notBefore);
+    const next = rec.nextTitle || tr('suggest.nextFallback');
+    if (waitFor.length) {
+      const names = waitFor.map(muscleName);
+      const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ');
+      reason = tr('suggest.wait', { muscles: list, next, ...times });
+    } else if (waits.length) reason = tr('suggest.rested', { next, ...times });
+    else reason = tr('suggest.other', { next, ...times });
+  } else {
+    const recovery = opts.recoveryHours ?? 48;
+    earliest = Math.max(new Date(lastEndIso).getTime() + recovery * 3600000, notBefore);
+    reason = tr('suggest.reason', { h: recovery, ...times });
+  }
+  let first = slotOn(new Date(earliest));
+  while (first.getTime() < earliest) first = slotOn(new Date(midnight(first.getTime(), 1)));
+  const alt1 = slotOn(new Date(midnight(first.getTime(), 1)));
+  const alt2 = slotOn(new Date(midnight(first.getTime(), 2)));
+  return { start: first.toISOString(), alternatives: [alt1.toISOString(), alt2.toISOString()], reason, waitFor };
 }

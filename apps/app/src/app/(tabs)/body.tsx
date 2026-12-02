@@ -1,9 +1,9 @@
-import { FFMI_MEDIAN_YOUNG, ffmi, navyBodyFat, RATE_RANGE, waistToHeight } from '@gym/core';
+import { FFMI_MEDIAN_YOUNG, ffmi, navyBodyFat, RATE_RANGE, vtaperSeries, waistToHeight, type GoalSpec } from '@gym/core';
 import { fmtDay, fmtNum, fmtShortDate, latestMetric, localDate, metricDef, metricTrend, METRICS, parseNum, type MetricRow } from '@gym/data';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { LineChart, PERIODS, type PeriodKey } from '@/components/charts';
+import { LineChart, PERIODS, ZoomButton, ZoomModal, type PeriodKey } from '@/components/charts';
 import { DayPicker } from '@/components/DayPicker';
 import { Icon } from '@/components/icons';
 import { Button, Card, Chip, Field, IconButton, ListRow, Row, Screen, Sheet, T, toast } from '@/components/ui';
@@ -13,6 +13,7 @@ import { metricLabel } from '@/lib/insights';
 import { C, S } from '@/lib/theme';
 
 const OTHER = METRICS.filter((m) => m.category === 'body' && !['weight', 'waist'].includes(m.kind)).map((m) => m.kind);
+const DAY = 86400000;
 
 export default function Body() {
   const { d } = useGym();
@@ -38,12 +39,13 @@ export default function Body() {
     <Screen title={t('body.title')} subtitle={t('body.subtitle')}>
       <TrendCard kind="weight" onAdd={() => setSheet('weight')} rateNote />
       <TrendCard kind="waist" onAdd={() => setSheet('waist')} compact />
+      <VTaperCard onMeasure={(k) => setSheet(k)} />
 
       <Card>
         <T v="label">{t('body.estimates')}</T>
         {whtr != null ? (
           <Row style={{ justifyContent: 'space-between' }}>
-            <T>{t('body.whtr')}</T>
+            <T style={{ flex: 1 }}>{t('body.whtr')}</T>
             <T style={{ fontWeight: '800' }} color={whtr < 0.5 ? C.good : C.warn}>
               {fmtNum(whtr, 2)}
             </T>
@@ -122,14 +124,36 @@ export default function Body() {
 function TrendCard({ kind, onAdd, compact, rateNote }: { kind: string; onAdd: () => void; compact?: boolean; rateNote?: boolean }) {
   const { d } = useGym();
   const [period, setPeriod] = useState<PeriodKey>('3m');
+  const [zoom, setZoom] = useState(false);
   const def = metricDef(kind);
   const series = useMemo(() => metricTrend(d, kind), [d, kind]);
-  const days = PERIODS.find((p) => p.key === period)!.days;
-  const from = localDate(new Date(Date.now() - days * 86400000));
-  const shown = series.filter((p) => p.date >= from);
   const last = series[series.length - 1];
   const rate = kind === 'weight' ? d.weightRate : null;
   const phase = d.prefs.phase;
+  const chart = (p: PeriodKey, h: number) => {
+    const from = localDate(new Date(Date.now() - PERIODS.find((x) => x.key === p)!.days * DAY));
+    const shown = series.filter((x) => x.date >= from);
+    if (shown.length < 2) return null;
+    return (
+      <LineChart
+        height={h}
+        series={[
+          { points: shown.map((x) => ({ x: Date.parse(x.date + 'T12:00:00'), y: x.value })), color: C.faint, dots: true, strokeWidth: 0 },
+          { points: shown.map((x) => ({ x: Date.parse(x.date + 'T12:00:00'), y: x.trend })), color: C.accent, strokeWidth: 3 },
+        ]}
+        yFmt={(v) => fmtNum(v, def.decimals)}
+        xFmt={(x) => fmtShortDate(new Date(x))}
+        detail={(_, i) => t('body.pointAt', { date: fmtDay(shown[i]!.date + 'T12:00:00'), raw: fmtNum(shown[i]!.value, def.decimals), trend: fmtNum(shown[i]!.trend, def.decimals), unit: def.unit })}
+      />
+    );
+  };
+  const periodChips = (
+    <Row wrap gap={6}>
+      {PERIODS.map((p) => (
+        <Chip key={p.key} label={t(`period.${p.key}`)} selected={p.key === period} onPress={() => setPeriod(p.key)} />
+      ))}
+    </Row>
+  );
 
   return (
     <Card>
@@ -146,7 +170,10 @@ function TrendCard({ kind, onAdd, compact, rateNote }: { kind: string; onAdd: ()
           )}
           {last ? <T v="small">{t('body.trendHint', { raw: fmtNum(last.value, def.decimals), date: fmtDay(last.date + 'T12:00:00') })}</T> : null}
         </View>
-        <IconButton name="plus" label={t('body.add')} onPress={onAdd} bg={C.accentSoft} color={C.accent} />
+        <Row gap={S.xs}>
+          {series.length >= 2 ? <ZoomButton onPress={() => setZoom(true)} /> : null}
+          <IconButton name="plus" label={t('body.add')} onPress={onAdd} bg={C.accentSoft} color={C.accent} />
+        </Row>
       </Row>
       {rateNote && rate ? (
         <T v="small" color={C.text}>
@@ -154,24 +181,74 @@ function TrendCard({ kind, onAdd, compact, rateNote }: { kind: string; onAdd: ()
           {phase && phase !== 'maintain' ? ` ${t('body.rateTarget', { lo: fmtNum(RATE_RANGE[phase][0], 2), hi: fmtNum(RATE_RANGE[phase][1], 2), dir: phase === 'bulk' ? '+' : '−' })}` : ''}
         </T>
       ) : null}
-      {shown.length >= 2 ? (
+      {series.length >= 2 ? (
         <>
-          <LineChart
-            height={compact ? 130 : 180}
-            series={[
-              { points: shown.map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: p.value })), color: C.faint, dots: true, strokeWidth: 0 },
-              { points: shown.map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: p.trend })), color: C.accent, strokeWidth: 3 },
-            ]}
-            yFmt={(v) => fmtNum(v, def.decimals)}
-            xFmt={(x) => fmtShortDate(new Date(x))}
-          />
-          <Row wrap gap={6}>
-            {PERIODS.map((p) => (
-              <Chip key={p.key} label={t(`period.${p.key}`)} selected={p.key === period} onPress={() => setPeriod(p.key)} />
-            ))}
-          </Row>
+          {chart(period, compact ? 130 : 180) ?? <T v="small">{t('body.periodEmpty')}</T>}
+          {periodChips}
         </>
       ) : null}
+      <ZoomModal visible={zoom} onClose={() => setZoom(false)} title={metricLabel(kind)}>
+        {chart(period, 340) ?? <T v="small">{t('body.periodEmpty')}</T>}
+        {periodChips}
+        <T v="small">{t('body.zoomHow')}</T>
+      </ZoomModal>
+    </Card>
+  );
+}
+
+/** V-taper: shoulders over waist, measured against your own goal (not a health norm). */
+function VTaperCard({ onMeasure }: { onMeasure: (kind: string) => void }) {
+  const { d } = useGym();
+  const router = useRouter();
+  const [zoom, setZoom] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const series = useMemo(() => vtaperSeries(metricTrend(d, 'shoulders'), metricTrend(d, 'waist')), [d.version]);
+  const goal = d.goals.map((g) => g.params as GoalSpec).find((g) => g.kind === 'vtaper') as Extract<GoalSpec, { kind: 'vtaper' }> | undefined;
+  const last = series[series.length - 1];
+  const first = series[0];
+  const chart = (h: number) =>
+    series.length >= 2 ? (
+      <LineChart
+        height={h}
+        series={[
+          { points: series.map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: p.ratio })), color: C.accent, dots: true },
+          ...(goal ? [{ points: [series[0]!, series[series.length - 1]!].map((p) => ({ x: Date.parse(p.date + 'T12:00:00'), y: goal.target })), color: C.good, dashed: true, strokeWidth: 1.5 }] : []),
+        ]}
+        yFmt={(v) => fmtNum(v, 2)}
+        xFmt={(x) => fmtShortDate(new Date(x))}
+        detail={(_, i) => t('body.vtaperAt', { date: fmtDay(series[i]!.date + 'T12:00:00'), v: fmtNum(series[i]!.ratio, 2) })}
+      />
+    ) : null;
+  const progress = goal && last && first && goal.target > first.ratio ? Math.max(0, Math.min(1, (last.ratio - first.ratio) / (goal.target - first.ratio))) : null;
+  return (
+    <Card>
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ gap: 2, flex: 1 }}>
+          <T v="label">{t('body.vtaper')}</T>
+          {last ? (
+            <Text style={{ color: C.text, fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{fmtNum(last.ratio, 2)}</Text>
+          ) : (
+            <T v="dim">{t('body.vtaperNone')}</T>
+          )}
+          {goal ? (
+            <T v="small" color={C.text}>
+              {t('body.vtaperGoal', { v: fmtNum(goal.target, 2) })}
+              {progress != null ? ` · ${t('body.vtaperWay', { pct: Math.round(progress * 100) })}` : ''}
+            </T>
+          ) : null}
+        </View>
+        {series.length >= 2 ? <ZoomButton onPress={() => setZoom(true)} /> : null}
+      </Row>
+      {chart(130)}
+      <T v="small">{t('body.vtaperSub')}</T>
+      <Row wrap>
+        <Button title={t('body.addShoulders')} variant="secondary" onPress={() => onMeasure('shoulders')} />
+        {!goal ? <Button title={t('body.vtaperSetGoal')} variant="ghost" onPress={() => router.push('/goals')} /> : null}
+      </Row>
+      <ZoomModal visible={zoom} onClose={() => setZoom(false)} title={t('body.vtaper')}>
+        {chart(340)}
+        <T v="small">{t('body.vtaperSub')}</T>
+      </ZoomModal>
     </Card>
   );
 }
@@ -217,6 +294,7 @@ function MetricSheet({ kind, onClose }: { kind: string | null; onClose: () => vo
           <DayPicker label={t('body.date')} value={date} onChange={setDate} maxDate={localDate()} />
           {kind === 'neck' ? <T v="small">{t('body.neckHow')}</T> : null}
           {kind === 'waist' ? <T v="small">{t('body.waistHow')}</T> : null}
+          {kind === 'shoulders' ? <T v="small">{t('body.shouldersHow')}</T> : null}
           {recent.length ? <T v="label">{t('body.recent')}</T> : null}
           {recent.map((m) => (
             <Row key={m.id} style={{ justifyContent: 'space-between' }}>

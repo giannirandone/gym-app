@@ -99,11 +99,14 @@ export interface NextTargetChange {
   after: Target[];
   reason: string;
   ruleId: string;
+  /** set when the change is in another routine that holds the same exercise */
+  routineId?: string | null;
 }
 
 export interface StoredSummary extends SessionSummary {
   next: NextTargetChange[];
-  suggestion: { start: string; alternatives: string[]; reason: string } | null;
+  /** waitFor: muscles that set the date (missing in summaries before 1.2) */
+  suggestion: { start: string; alternatives: string[]; reason: string; waitFor?: string[] } | null;
 }
 
 export interface SessionRow extends BaseRow {

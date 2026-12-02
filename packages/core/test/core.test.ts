@@ -3,6 +3,7 @@ import {
   checkLoad, comebackAdjust, detectEnteredUnit, detectPr, computeBests, e1rm, nextTargets,
   suggestDropset, suggestNextSession, summarizeSession, weeklyStreak, roundToGrid, setLang,
   computeBadges, evaluateGoal, levers, navyBodyFat, ratePerWeek, sessionTiming, trendSeries, volumeBand, weeklyMuscleSets,
+  evaluateDay, groupSets, groupSnapshots, isoWeek, lastHardByMuscle, vtaperSeries, weightIncrease,
   type ExerciseMeta, type Performance, type SessionRecord, type SetRecord,
 } from '../src';
 
@@ -29,6 +30,13 @@ describe('double progression', () => {
     const d = nextTargets(vt, rx, perf(vt.id, sets('kg', [50, 12], [50, 12], [50, 12])));
     expect(d.ruleId).toBe('increase');
     expect(d.targets).toEqual([{ load: 55, reps: 8 }, { load: 55, reps: 8 }, { load: 55, reps: 8 }]);
+  });
+
+  it('says so when the last time was below the range', () => {
+    const d = nextTargets(vt, { sets: 3, repMin: 12, repMax: 20 }, perf(vt.id, sets('kg', [30, 8])));
+    expect(d.ruleId).toBe('add-rep');
+    expect(d.reason).toContain('Unter 12 Wdh.');
+    expect(d.targets).toEqual([{ load: 30, reps: 9 }, { load: 30, reps: 9 }, { load: 30, reps: 9 }]);
   });
 
   it('keeps lb machines in lb on their own grid', () => {
@@ -94,6 +102,10 @@ describe('drop sets, plausibility, units', () => {
   it('recovers what was typed from Hevy kg floats', () => {
     expect(detectEnteredUnit(72.57486550970236)).toEqual({ value: 160, unit: 'lb' });
     expect(detectEnteredUnit(22.5)).toEqual({ value: 22.5, unit: 'kg' });
+    expect(detectEnteredUnit(16.69221906723154)).toEqual({ value: 36.8, unit: 'lb' });
+    expect(detectEnteredUnit(32.88548593408388)).toEqual({ value: 72.5, unit: 'lb' });
+    expect(detectEnteredUnit(16.3)).toEqual({ value: 16.3, unit: 'kg' });
+    expect(detectEnteredUnit(76.8)).toEqual({ value: 76.8, unit: 'kg' });
     expect(roundToGrid(49.5, 5)).toBe(50);
   });
 });
@@ -176,12 +188,13 @@ describe('1.1 engine', () => {
     expect(r.reason).toBe('After being ill: 90 % load, target RIR plus 1.');
     setLang('de');
   });
-  it('volume bands follow 10 to 20 hard sets per week', () => {
+  it('volume bands: red below 4, yellow 4 to 9, green from 10', () => {
     expect(volumeBand(0)).toBe('none');
-    expect(volumeBand(4)).toBe('low');
+    expect(volumeBand(3.5)).toBe('low');
+    expect(volumeBand(4)).toBe('moderate');
     expect(volumeBand(9.5)).toBe('moderate');
     expect(volumeBand(10)).toBe('target');
-    expect(volumeBand(24)).toBe('high');
+    expect(volumeBand(24)).toBe('target');
   });
   it('heatmap and levers: a focus muscle below 10 sets comes first', () => {
     const meta = new Map<string, ExerciseMeta>([['vt', machine('vt', 5, 'kg', 'lats')]]);
@@ -216,6 +229,90 @@ describe('1.1 engine', () => {
     const g = evaluateGoal({ kind: 'lift', exerciseId: 'vt', load: 55, unit: 'kg', reps: 12 }, {
       performances: new Map([['vt', [perf('vt', sets('kg', [55, 12]))]]]), meta: new Map(), records: [], metricTrend: () => [], nowIso: '2026-11-30T12:00:00Z', since: '2026-11-01T00:00:00Z',
     });
+    expect(g.achieved).toBe(true);
+  });
+
+});
+
+describe('1.2: weeks, days, recovery, octagon, V-taper', () => {
+  const lats = machine('vt', 5, 'kg', 'lats');
+  const legs = machine('lp', 5, 'kg', 'quadriceps');
+  const meta = new Map<string, ExerciseMeta>([['vt', lats], ['lp', legs], ['row', { ...machine('row', 5, 'kg', 'upper_back'), secondaryMuscles: ['lats', 'biceps'] }]]);
+  const rec = (id: string, at: string, perfs: Performance[], end?: string): SessionRecord => ({ id, routineId: 'r', title: id, startedAt: at, endedAt: end ?? null, performances: perfs.map((p) => ({ ...p, sessionId: id, date: at })) });
+
+  it('calendar weeks follow ISO 8601', () => {
+    expect(isoWeek('2026-11-30T12:00:00')).toEqual({ year: 2026, week: 49 });
+    expect(isoWeek('2026-01-01T12:00:00')).toEqual({ year: 2026, week: 1 });
+    expect(isoWeek('2027-01-01T12:00:00')).toEqual({ year: 2026, week: 53 });
+  });
+
+  it('day colors: blue all done, green 95 % with two sets each, yellow half, red below a third', () => {
+    const plan = new Map([['vt', 3], ['lp', 3]]);
+    const day = (vt: number, lp: number) =>
+      evaluateDay([{ id: 's', title: 'A', startedAt: '2026-11-30T18:00:00Z', planned: plan, performances: [perf('vt', sets('kg', ...Array.from({ length: vt }, () => [50, 10] as [number, number]))), perf('lp', sets('kg', ...Array.from({ length: lp }, () => [80, 10] as [number, number])))] }]).color;
+    expect(day(3, 3)).toBe('blue');
+    expect(day(3, 2)).toBe('yellow'); // 5 of 6 = 83 %
+    expect(day(2, 1)).toBe('yellow'); // half: still yellow when you are not at your best
+    expect(day(1, 0)).toBe('red');
+    const big = new Map(Array.from({ length: 10 }, (_, i) => [`e${i}`, 2] as [string, number]));
+    const perfs = Array.from({ length: 10 }, (_, i) => perf(`e${i}`, sets('kg', [10, 10], [10, 10])));
+    perfs[9] = perf('e9', sets('kg', [10, 10]));
+    expect(evaluateDay([{ id: 's', title: 'X', startedAt: '2026-11-30T18:00:00Z', planned: big, performances: perfs }]).color).toBe('yellow'); // 95 % but one exercise with one set
+    expect(evaluateDay([{ id: 'f', title: 'Frei', startedAt: '2026-11-30T18:00:00Z', planned: null, performances: [perf('vt', sets('kg', [50, 10], [50, 10])), perf('lp', sets('kg', [80, 10], [80, 10]))] }]).color).toBe('green');
+    expect(evaluateDay([{ id: 'f', title: 'Frei', startedAt: '2026-11-30T18:00:00Z', planned: null, performances: [perf('vt', sets('kg', [50, 10]))] }]).color).toBe('red');
+  });
+
+  it('star: heavier than ever within the rep range; heavy singles and returns do not count', () => {
+    const before = [perf('vt', sets('kg', [55, 12], [55, 12], [55, 12])), perf('vt', sets('kg', [60, 3]))];
+    expect(weightIncrease(perf('vt', sets('kg', [60, 8], [60, 8])), before, 8)?.load).toBe(60);
+    expect(weightIncrease(perf('vt', sets('kg', [60, 6])), before, 8)).toBeNull();
+    expect(weightIncrease(perf('vt', sets('kg', [55, 12])), before, 8)).toBeNull();
+    expect(weightIncrease(perf('vt', sets('kg', [60, 8])), [], 8)).toBeNull();
+    // lb machine compared in kg
+    expect(weightIncrease(perf('vt', sets('lb', [130, 10])), [perf('vt', sets('kg', [55, 10]))], 8)?.unit).toBe('lb');
+  });
+
+  it('octagon: a row counts once for the back, biceps half', () => {
+    const r = [rec('a', '2026-11-26T18:00:00.000Z', [perf('row', sets('kg', [45, 12], [45, 10]))])];
+    const g = groupSets(r, meta, '2026-11-20T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+    expect(g.back).toBe(2);
+    expect(g.biceps).toBe(1);
+    const snaps = groupSnapshots(r, meta);
+    expect(snaps[0]!.values.back).toBe(1); // 2 sets in 14 days = 1 per week
+  });
+
+  it('next session: lats trained Monday wait until Wednesday, legs may go Tuesday', () => {
+    const r = [rec('a', '2026-11-30T18:00:00.000Z', [perf('vt', sets('kg', [55, 12], [55, 12]))], '2026-11-30T19:00:00.000Z')];
+    const lastHard = lastHardByMuscle(r, meta);
+    const c = suggestNextSession('2026-11-30T19:00:00.000Z', '2026-11-30T19:30:00.000Z', { recovery: { lastHard, next: ['lats', 'shoulders'], nextTitle: 'C' } });
+    expect(new Date(c.start).getDay()).toBe(3);
+    expect(new Date(c.start).getHours()).toBe(19);
+    expect(c.waitFor).toEqual(['lats']);
+    expect(c.reason).toContain('Latissimus');
+    const b = suggestNextSession('2026-11-30T19:00:00.000Z', '2026-11-30T19:30:00.000Z', { recovery: { lastHard, next: ['quadriceps'], nextTitle: 'B' } });
+    expect(new Date(b.start).getDay()).toBe(2);
+    expect(b.waitFor).toEqual([]);
+    expect(b.reason).toContain('andere Muskeln');
+  });
+
+  it('levers: a muscle behind your V-taper goal comes first', () => {
+    const shoulders = machine('sh', 2.5, 'kg', 'shoulders');
+    const m2 = new Map<string, ExerciseMeta>([['vt', lats], ['sh', shoulders], ['lp', legs]]);
+    const recs: SessionRecord[] = ['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'].map((d, i) =>
+      rec(`s${i}`, `${d}T18:00:00.000Z`, [perf('sh', sets('kg', [10, 12], [10, 12], [10, 12], [10, 12], [10, 12], [10, 12])), perf('lp', sets('kg', [80, 10]))]),
+    );
+    const plain = levers({ records: recs, meta: m2, performances: new Map(), focus: ['shoulders', 'quadriceps'], weeklyGoal: 1, nowIso: '2026-11-30T12:00:00Z' });
+    expect(plain[0]?.goal).toBeNull();
+    expect(plain[0]?.title).toContain('2');
+    const withGoal = levers({ records: recs, meta: m2, performances: new Map(), focus: ['shoulders', 'quadriceps'], weeklyGoal: 1, nowIso: '2026-11-30T12:00:00Z', goals: [{ title: 'V-Taper 1,5', spec: { kind: 'vtaper', target: 1.5 } }] });
+    expect(withGoal[0]?.goal).toBe('V-Taper 1,5');
+    expect(withGoal[0]?.action).toContain('Latissimus');
+  });
+
+  it('V-taper: shoulders over the nearest waist trend', () => {
+    const v = vtaperSeries([{ date: '2026-11-01', trend: 120 }, { date: '2026-12-01', trend: 124 }], [{ date: '2026-10-28', trend: 82 }, { date: '2026-11-29', trend: 80 }]);
+    expect(v.map((x) => x.ratio)).toEqual([1.463, 1.55]);
+    const g = evaluateGoal({ kind: 'vtaper', target: 1.55 }, { performances: new Map(), meta: new Map(), records: [], metricTrend: (k) => (k === 'shoulders' ? [{ date: '2026-11-01', trend: 120 }, { date: '2026-12-01', trend: 124 }] : [{ date: '2026-10-28', trend: 82 }, { date: '2026-11-29', trend: 80 }]), nowIso: '2026-12-02T12:00:00Z', since: '2026-10-01T00:00:00Z' });
     expect(g.achieved).toBe(true);
   });
 });

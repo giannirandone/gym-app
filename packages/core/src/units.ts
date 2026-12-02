@@ -54,5 +54,8 @@ export function detectEnteredUnit(kg: number): { value: number; unit: Unit } {
   const lb = kg / LB_TO_KG;
   const halfKg = Math.abs(kg * 2 - Math.round(kg * 2)) < 1e-6;
   if (!halfKg && Math.abs(lb - Math.round(lb)) < 0.01) return { value: Math.round(lb), unit: 'lb' };
+  // Hevy converts with 2.20462 lb/kg: odd lb steps (72.5 lb, 36.8 lb) come back exact to 0.1 lb, typed kg values never do
+  const hevyLb = kg * 2.20462;
+  if (!halfKg && Math.abs(hevyLb * 10 - Math.round(hevyLb * 10)) < 1e-6) return { value: Math.round(hevyLb * 10) / 10, unit: 'lb' };
   return { value: Math.round(kg * 1000) / 1000, unit: 'kg' };
 }

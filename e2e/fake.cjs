@@ -61,6 +61,51 @@ function seed() {
       });
     }
   }
+  // synthetic history for the charts: 26 weeks of the whole-body routine every 4 days, slowly heavier,
+  // a few short or skipped days, and an upper-body routine that shares two exercises (done yesterday)
+  const upper = { ...base(), name: 'Oberkörper', position: 1, notes: null, archived: false };
+  db.routines.set(upper.id, upper);
+  for (const [exIdx, pos, targets] of [[0, 0, [[50, 10], [50, 10], [50, 10]]], [1, 1, [[40, 10], [40, 10]]]]) {
+    const r = { ...base(), routine_id: upper.id, exercise_id: ex[exIdx], position: pos, superset_group: null, rep_min: 8, rep_max: 12, target_rir: null, rest_seconds: 90, is_core: true, notes: null, dropset: null, targets: targets.map((t) => ({ load: t[0], reps: t[1] })), targets_reason: 'Startwert', targets_updated_at: null };
+    db.routine_exercises.set(r.id, r);
+  }
+  const addSession = (routineId, title, daysAgo, perfs) => {
+    const start = new Date(Date.now() - daysAgo * 86400000);
+    start.setHours(18, 30, 0, 0);
+    const sr = { ...base(), routine_id: routineId, title, started_at: start.toISOString(), ended_at: new Date(start.getTime() + 62 * 60000).toISOString(), tz: 'Europe/Berlin', status: 'done', variant: 'full', rating: 3 + (daysAgo % 3), notes: null, checkin: null, summary: null, source: 'hevy' };
+    db.sessions.set(sr.id, sr);
+    perfs.forEach(([exIdx, sets], pos) => {
+      const se = { ...base(), session_id: sr.id, exercise_id: ex[exIdx], position: pos, superset_group: null, status: 'done', skip_reason: null, feedback: null, notes: null, plan: null };
+      db.session_exercises.set(se.id, se);
+      sets.forEach(([load, reps, dur], i) => {
+        const r = { ...base(), session_exercise_id: se.id, position: i, kind: 'normal', load_value: load, load_unit: 'kg', reps, rir: null, duration_s: dur ?? null, distance_m: null, completed_at: null, target: null, is_pr: false };
+        db.set_logs.set(r.id, r);
+      });
+    });
+  };
+  for (let i = 0; i < 24; i += 1) {
+    const daysAgo = 110 - i * 4;
+    if (daysAgo <= 13) break;
+    const step = Math.floor(i / 6);
+    const lat = 35 + step * 5;
+    const chest = 25 + step * 5;
+    const leg = 70 + step * 10;
+    const reps = 9 + (i % 4);
+    const full = [[0, [[lat, reps], [lat, reps], [lat, reps - 1]]], [1, [[chest, reps], [chest, reps], [chest, reps]]], [2, [[leg, reps + 3], [leg, reps + 2], [leg, reps + 2]]], [3, [[null, null, 40], [null, null, 35]]]];
+    if (i === 7) addSession(rt[0], 'Ganzkörper', daysAgo, [full[0]]); // barely trained
+    else if (i % 5 === 3) addSession(rt[0], 'Ganzkörper', daysAgo, full.slice(0, 3).map(([e, sets]) => [e, sets.slice(0, 2)])); // half
+    else addSession(rt[0], 'Ganzkörper', daysAgo, full);
+    if (i % 3 === 0) addSession(upper.id, 'Oberkörper', daysAgo - 2, [[0, [[lat, reps], [lat, reps], [lat, reps]]], [1, [[chest, reps], [chest, reps]]]]);
+  }
+  addSession(upper.id, 'Oberkörper', 1, [[0, [[50, 10], [50, 10], [50, 9]]], [1, [[40, 11], [40, 10]]]]);
+  // shoulders and waist for the V-taper
+  for (let i = 0; i < 6; i += 1) {
+    const day = new Date(Date.now() - (50 - i * 10) * 86400000);
+    for (const [kind, value] of [['shoulders', 118 + i * 0.6], ['waist', 86 - i * 0.4]]) {
+      const r = { ...base(), kind, local_date: day.toISOString().slice(0, 10), measured_at: day.toISOString(), value: Math.round(value * 10) / 10, unit: 'cm', source: 'app', meta: null };
+      db.metrics.set(r.id, r);
+    }
+  }
   // synthetic body weight: 40 days, slowly falling with daily noise
   for (let i = 40; i >= 0; i -= 1) {
     if (i % 3 === 1) continue;
@@ -69,7 +114,7 @@ function seed() {
     const r = { ...base(), kind: 'weight', local_date: ymd, measured_at: day.toISOString(), value: Math.round((80 - (40 - i) * 0.03 + Math.sin(i) * 0.4) * 10) / 10, unit: 'kg', source: 'app', meta: null };
     db.metrics.set(r.id, r);
   }
-  for (const [kind, value] of [['waist', 84], ['neck', 38]]) {
+  for (const [kind, value] of [['neck', 38]]) {
     const r = { ...base(), kind, local_date: new Date().toISOString().slice(0, 10), measured_at: new Date().toISOString(), value, unit: 'cm', source: 'app', meta: null };
     db.metrics.set(r.id, r);
   }

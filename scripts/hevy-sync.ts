@@ -5,12 +5,14 @@
  *   npx tsx scripts/hevy-sync.ts <dir> > sync.sql
  *
  * <dir> (outside the repo, contains personal data):
- *   db.json         state exported from Supabase (see docs in CLAUDE.md: user_id, exercises, routines, sessions, history)
+ *   db.json         state exported from Supabase with scripts/hevy-db.sql (result column `db`)
  *   workouts.json   array of Hevy workouts (get_user_workouts, all pages)
  *   routines.json   { routines: [...] } from get_user_routines
  *   templates.json  optional: Hevy template metadata for exercises the database does not know yet
  *
  * Routines in the most recently created Hevy folder become the active routines, all others are archived.
+ * The latest performance of an exercise moves its targets on in every active routine that holds it, as
+ * finishing a session in the app does (engine, nextTargets), unless the targets were set after it.
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +22,7 @@ import {
   isWorkSet,
   nextTargets,
   toKg,
+  tr,
   LB_TO_KG,
   type ExerciseMeta,
   type Performance,
@@ -37,8 +40,10 @@ interface DbState {
   user_id: string;
   exercises: DbExercise[];
   routines: { id: string; name: string; ext: string | null; archived: boolean; pos: number }[];
+  routine_exercises?: { id: string; routine_id: string; ex: string; targets: Target[] | null; rep_min: number | null; rep_max: number | null; target_rir: number | null; upd: string | null }[];
   sessions: string[] | null;
-  history: { ex: string; start: string; sid: string; fb: Performance['feedback']; sets: string | null }[];
+  /** rid, title, end: routine, title and end of the session (for targets across routines) */
+  history: { ex: string; start: string; sid: string; fb: Performance['feedback']; sets: string | null; rid?: string | null; title?: string; end?: string | null }[];
 }
 
 const db: DbState = read('db.json');
@@ -64,18 +69,23 @@ const exByHevy = new Map(db.exercises.filter((e) => e.hevy).map((e) => [e.hevy!,
 const titleDe = new Map<string, string>();
 for (const w of workouts) for (const e of w.exercises) if (!titleDe.has(e.exercise_template_id)) titleDe.set(e.exercise_template_id, e.title);
 
+/** Unit the machine shows, guessed from what was typed in Hevy; null without any load. */
+function enteredUnit(templateId: string): Unit | null {
+  const loads = workouts.flatMap((w) => w.exercises.filter((e: any) => e.exercise_template_id === templateId).flatMap((e: any) => e.sets.map((s: any) => s.weight_kg))).filter((x: any) => x != null);
+  if (!loads.length) return null;
+  return loads.filter((kg: number) => detectEnteredUnit(kg).unit === 'lb').length / loads.length > 0.5 ? 'lb' : 'kg';
+}
+
 const newExercises: any[] = [];
 function ensureExercise(templateId: string, englishTitle: string): DbExercise {
   const known = exByHevy.get(templateId);
   if (known) return known;
   const t = templates.find((x) => x.id === templateId);
-  const loads = workouts.flatMap((w) => w.exercises.filter((e: any) => e.exercise_template_id === templateId).flatMap((e: any) => e.sets.map((s: any) => s.weight_kg))).filter((x: any) => x != null);
-  const lbShare = loads.length ? loads.filter((kg: number) => detectEnteredUnit(kg).unit === 'lb').length / loads.length : 0;
   const ex: DbExercise = {
     id: randomUUID(),
     hevy: templateId,
     name: titleDe.get(templateId) ?? GERMAN[templateId] ?? englishTitle,
-    unit: lbShare > 0.5 ? 'lb' : 'kg',
+    unit: enteredUnit(templateId) ?? 'kg',
     inc: 5,
     track: (t?.type ?? 'weight_reps') as DbExercise['track'],
     primary: t?.primary_muscle_group ?? null,
@@ -89,6 +99,11 @@ function ensureExercise(templateId: string, englishTitle: string): DbExercise {
 const meta = (e: DbExercise): ExerciseMeta => ({ id: e.id, name: e.name, primaryMuscle: e.primary, secondaryMuscles: e.secondary, trackingType: e.track, unit: e.unit, increment: Number(e.inc) || 2.5 });
 const inUnit = (kg: number, unit: Unit) => (unit === 'lb' ? Math.round((kg / LB_TO_KG) * 100) / 100 : Math.round(kg * 1000) / 1000);
 const fmt = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',');
+/** The engine compares loads within one unit: sets typed in the other unit are converted. */
+const norm = (p: Performance, ex: DbExercise): Performance => ({
+  ...p,
+  sets: p.sets.map((s) => (s.load == null || s.unit === ex.unit ? s : { ...s, load: inUnit(toKg(s.load, s.unit), ex.unit), unit: ex.unit })),
+});
 
 // ---------------------------------------------------------------- history (database + new workouts)
 
@@ -125,6 +140,19 @@ for (const w of newWorkouts) {
 }
 for (const list of perfs.values()) list.sort((a, b) => (a.date < b.date ? 1 : -1));
 
+// Exercises added from a routine before their first workout got 'kg' as a guess: the first workouts decide,
+// as long as no routine target carries a load in the old unit.
+const performedBefore = new Set(db.history.filter((h) => h.sets).map((h) => h.ex));
+const unitUpdates: { id: string; unit: Unit; name: string }[] = [];
+for (const ex of db.exercises) {
+  if (!ex.hevy || ex.track !== 'weight_reps' || performedBefore.has(ex.id)) continue;
+  const unit = enteredUnit(ex.hevy);
+  const loadedTargets = (db.routine_exercises ?? []).some((r) => r.ex === ex.id && (r.targets ?? []).some((t) => t.load != null));
+  if (!unit || unit === ex.unit || loadedTargets) continue;
+  ex.unit = unit;
+  unitUpdates.push({ id: ex.id, unit, name: ex.name });
+}
+
 // ---------------------------------------------------------------- routines
 
 const folders = new Map<number, string>();
@@ -145,7 +173,7 @@ function plan(ex: DbExercise, hevyEx: any): { targets: Target[]; reason: string;
   const repMax: number | null = rr?.end ?? (normal.length && normal[0].reps != null ? Math.max(...normal.map((s: any) => s.reps ?? 0)) : null);
   const loads: (number | null)[] = normal.map((s: any) => (s.weight_kg == null ? null : inUnit(s.weight_kg, ex.unit)));
   const m = meta(ex);
-  const history = perfs.get(ex.id) ?? [];
+  const history = (perfs.get(ex.id) ?? []).map((p) => norm(p, ex));
   const last = history[0];
   const rx = { sets: Math.max(1, normal.length), repMin: repMin ?? 8, repMax: repMax ?? 12 };
   if (ex.track !== 'weight_reps') {
@@ -238,8 +266,36 @@ for (const w of newWorkouts) {
   });
 }
 
+// ---------------------------------------------------------------- targets of active routines
+
+// Same rule as finishSession in the app: the latest performance of an exercise, in whatever routine,
+// moves its targets on in every active routine that holds it, unless they were set after that session.
+const targetUpdates: { id: string; targets: Target[]; targets_reason: string; targets_updated_at: string; name: string; before: Target[] | null; rule: string }[] = [];
+const reRows = db.routine_exercises ?? [];
+const routineName = new Map(db.routines.map((r) => [r.id, r.name]));
+const exById = new Map(db.exercises.map((e) => [e.id, e]));
+const sessionInfo = new Map<string, { rid: string | null; title: string; end: string }>();
+for (const h of db.history) sessionInfo.set(h.sid, { rid: h.rid ?? null, title: h.title ?? '', end: h.end ?? h.start });
+for (const w of newWorkouts) sessionInfo.set(sessionIds.get(w.id)!, { rid: w.routine_id ? (routineIdByExt.get(w.routine_id) ?? null) : null, title: w.title, end: w.end_time ?? w.start_time });
+for (const re of reRows) {
+  if (!activeIds.has(re.routine_id)) continue;
+  const ex = exById.get(re.ex);
+  if (!ex) continue;
+  const list = (perfs.get(ex.id) ?? []).map((p) => norm(p, ex));
+  const latest = list[0];
+  if (!latest || (re.upd && Date.parse(latest.date) <= Date.parse(re.upd))) continue;
+  const info = sessionInfo.get(latest.sessionId);
+  const rx = { sets: re.targets?.length || latest.sets.filter(isWorkSet).length || 3, repMin: re.rep_min ?? 8, repMax: re.rep_max ?? 12, targetRir: re.target_rir };
+  const dec = nextTargets(meta(ex), rx, latest, list.slice(1));
+  if (!dec.targets.length) continue;
+  const isOwn = info?.rid === re.routine_id;
+  const reason = isOwn ? dec.reason : `${tr('prog.fromRoutine', { routine: info?.title ?? '' })} ${dec.reason}`;
+  targetUpdates.push({ id: re.id, targets: dec.targets, targets_reason: reason, targets_updated_at: info?.end ?? latest.date, name: `${ex.name} (${routineName.get(re.routine_id) ?? '?'})`, before: re.targets, rule: dec.ruleId });
+}
+
 const payload = {
   uid: db.user_id,
+  unit_updates: unitUpdates.map(({ id, unit }) => ({ id, unit })),
   exercises: newExercises,
   routines: newRoutines,
   routine_flags: routineFlags,
@@ -247,9 +303,13 @@ const payload = {
   sessions: newSessions,
   session_exercises: newSessionExercises,
   set_logs: newSets,
+  target_updates: targetUpdates.map(({ id, targets, targets_reason, targets_updated_at }) => ({ id, targets, targets_reason, targets_updated_at })),
 };
 if (process.env.SUMMARY) {
   console.error(JSON.stringify({ exercises: newExercises.map((e) => e.name), routines: newRoutines.map((r) => r.name), sessions: newSessions.map((s) => `${s.started_at} ${s.title}`), sets: newSets.length }, null, 1));
+  const t = (ts: Target[] | null) => (ts ?? []).map((x) => `${x.load ?? '?'}×${x.reps ?? '?'}`).join(' ');
+  for (const u of unitUpdates) console.error(`Einheit ${u.name}: ${u.unit}`);
+  for (const u of targetUpdates) console.error(`Ziele ${u.name}: ${t(u.before)} → ${t(u.targets)} | ${u.rule} | ${u.targets_reason}`);
   for (const re of newRoutineExercises) {
     const ex = [...exByHevy.values()].find((e) => e.id === re.exercise_id)!;
     console.error(`${newRoutines.find((r) => r.id === re.routine_id).name} | ${ex.name} | ${re.rep_min}-${re.rep_max} RIR ${re.target_rir ?? '-'} | ${re.targets.map((t: Target) => `${t.load ?? '?'}×${t.reps ?? '?'}`).join(' ')} ${ex.unit} | ${re.targets_reason}${re.dropset ? ' | Drop ' + re.dropset.dropPct + '%' : ''}`);
@@ -262,6 +322,10 @@ declare
   p jsonb := $J$${json}$J$::jsonb;
   uid uuid := (p->>'uid')::uuid;
 begin
+  update public.exercises e set unit = x.unit
+  from jsonb_to_recordset(p->'unit_updates') as x(id uuid, unit text)
+  where e.id = x.id;
+
   insert into public.exercises (id, user_id, name, name_en, hevy_template_id, primary_muscle, secondary_muscles, equipment, tracking_type, unit, increment, settings)
   select x.id, uid, x.name, x.name_en, x.hevy, x.primary_muscle, coalesce(x.secondary, '{}'), x.equipment, x.tracking, x.unit, x.inc, '{}'::jsonb
   from jsonb_to_recordset(p->'exercises') as x(id uuid, name text, name_en text, hevy text, primary_muscle text, secondary text[], equipment text, tracking text, unit text, inc numeric);
@@ -288,5 +352,9 @@ begin
   insert into public.set_logs (id, user_id, session_exercise_id, position, kind, load_value, load_unit, reps, rir, duration_s, distance_m)
   select x.id, uid, x.se_id, x.position, x.kind, x.load_value, x.load_unit, x.reps, x.rir, x.duration_s, x.distance_m
   from jsonb_to_recordset(p->'set_logs') as x(id uuid, se_id uuid, position int, kind text, load_value numeric, load_unit text, reps int, rir int, duration_s int, distance_m numeric);
+
+  update public.routine_exercises r set targets = x.targets, targets_reason = x.targets_reason, targets_updated_at = x.targets_updated_at
+  from jsonb_to_recordset(p->'target_updates') as x(id uuid, targets jsonb, targets_reason text, targets_updated_at timestamptz)
+  where r.id = x.id;
 end $$;
 `);

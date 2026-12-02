@@ -113,3 +113,21 @@ export const RATE_RANGE: Record<Exclude<Phase, 'maintain'>, [number, number]> = 
   bulk: [0.25, 0.5],
   cut: [0.5, 1.0],
 };
+
+/**
+ * V-taper as shoulder circumference divided by waist circumference, per shoulder measurement, paired
+ * with the waist trend closest in time (at most `maxGapDays` apart). It is your own yardstick: there is
+ * no study value for an "ideal"; the often quoted 1.618 is a fitness convention.
+ */
+export function vtaperSeries(shoulders: { date: string; trend: number }[], waist: { date: string; trend: number }[], maxGapDays = 21): { date: string; ratio: number }[] {
+  const out: { date: string; ratio: number }[] = [];
+  for (const s of shoulders) {
+    let best: { trend: number; gap: number } | null = null;
+    for (const w of waist) {
+      const gap = Math.abs(dayNo(w.date) - dayNo(s.date));
+      if (gap <= maxGapDays && (!best || gap < best.gap)) best = { trend: w.trend, gap };
+    }
+    if (best && best.trend > 0) out.push({ date: s.date, ratio: Math.round((s.trend / best.trend) * 1000) / 1000 });
+  }
+  return out;
+}

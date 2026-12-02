@@ -15,3 +15,5 @@ export * from './badges';
 export * from './goals';
 export * from './timing';
 export * from './refs';
+export * from './days';
+export * from './groups';

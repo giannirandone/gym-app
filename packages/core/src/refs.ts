@@ -43,6 +43,12 @@ export const REFS = {
     source: 'Int J Obes 26(7):953–960',
     url: 'https://pubmed.ncbi.nlm.nih.gov/12080449/',
   },
+  recovery: {
+    short: 'Garber et al. 2011 (ACSM)',
+    title: 'Quantity and quality of exercise for developing and maintaining cardiorespiratory, musculoskeletal, and neuromotor fitness in apparently healthy adults',
+    source: 'Med Sci Sports Exerc 43(7):1334–1359',
+    url: 'https://doi.org/10.1249/MSS.0b013e318213fefb',
+  },
   navy: {
     short: 'Hodgdon & Beckett 1984',
     title: 'Prediction of percent body fat for U.S. Navy men and women from body circumferences and height',

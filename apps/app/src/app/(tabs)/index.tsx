@@ -1,4 +1,4 @@
-import { daysBetween } from '@gym/core';
+import { daysBetween, muscleName } from '@gym/core';
 import { fmtDay, fmtDayLong, fmtMinutes, fmtRelativeDay, fmtTime, iso, routinePace } from '@gym/data';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -133,6 +133,7 @@ export default function Today() {
               <Text style={{ color: C.text, fontSize: 18, fontWeight: '700' }}>
                 {fmtDay(apptStart)} · {fmtTime(apptStart)}
               </Text>
+              {!d.upcoming && d.suggestion?.waitFor.length ? <T v="small">{t('today.restFor', { muscles: d.suggestion.waitFor.slice(0, 3).map(muscleName).join(', ') })}</T> : null}
               <T v="small">{d.upcoming ? t('today.tapToChange') : t('today.tapToPlan')}</T>
             </View>
             <Icon name="edit" size={18} color={C.faint} />

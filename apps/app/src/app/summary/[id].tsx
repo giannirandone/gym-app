@@ -1,3 +1,4 @@
+import { REFS } from '@gym/core';
 import { fmtDay, fmtDayLong, fmtMinutes, fmtNum, fmtTime, fmtVolume } from '@gym/data';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -5,6 +6,7 @@ import { Pressable, View } from 'react-native';
 import { Icon } from '@/components/icons';
 import { AppointmentSheet } from '@/components/AppointmentSheet';
 import { Badge, Button, Card, Chip, Field, Row, Screen, Section, T, toast } from '@/components/ui';
+import { openUrl } from '@/lib/calendar';
 import { t } from '@/lib/i18n';
 import { compactTargets } from '@/lib/fmt';
 import { useGym } from '@/lib/gym';
@@ -86,10 +88,10 @@ export default function Summary() {
         </Section>
       ) : null}
 
-      {sum?.next.length ? (
+      {sum?.next.some((n) => !n.routineId) ? (
         <Section title={t('summary.nextTime')}>
           <Card style={{ gap: S.md }}>
-            {sum.next.map((n) => (
+            {sum.next.filter((n) => !n.routineId).map((n) => (
               <View key={n.exerciseId} style={{ gap: 2 }}>
                 <T v="h3">{name(n.exerciseId)}</T>
                 <T>
@@ -100,6 +102,27 @@ export default function Summary() {
                 <T v="small">{n.reason}</T>
               </View>
             ))}
+          </Card>
+        </Section>
+      ) : null}
+
+      {sum?.next.some((n) => n.routineId) ? (
+        <Section title={t('summary.otherRoutines')}>
+          <Card style={{ gap: S.md }}>
+            {sum.next.filter((n) => n.routineId).map((n) => (
+              <View key={`${n.routineId}-${n.exerciseId}`} style={{ gap: 2 }}>
+                <T v="h3">
+                  {name(n.exerciseId)}
+                  <T v="dim">{` · ${d.routines.find((r) => r.id === n.routineId)?.name ?? ''}`}</T>
+                </T>
+                <T>
+                  <T v="dim">{compactTargets(n.before, unitOf(n.exerciseId))}</T>
+                  <T color={C.accent}>{'  →  '}</T>
+                  <T style={{ fontWeight: '700' }}>{compactTargets(n.after, unitOf(n.exerciseId))}</T>
+                </T>
+              </View>
+            ))}
+            <T v="small">{t('summary.otherRoutinesHow')}</T>
           </Card>
         </Section>
       ) : null}
@@ -119,6 +142,13 @@ export default function Summary() {
         <Section title={t('summary.nextSession')}>
           <Card>
             <T v="small">{sum.suggestion.reason}</T>
+            {sum.suggestion.waitFor ? (
+              <Pressable onPress={() => openUrl(REFS.recovery.url)} hitSlop={6}>
+                <T v="small" color={C.accentText}>
+                  {t('analysis.source')}: {REFS.recovery.short}
+                </T>
+              </Pressable>
+            ) : null}
             <Row wrap>
               {[sum.suggestion.start, ...sum.suggestion.alternatives].map((s) => (
                 <Chip key={s} label={`${fmtDay(s)} ${fmtTime(s)}`} selected={slot === s} onPress={() => setSlot(s)} icon="calendar" />

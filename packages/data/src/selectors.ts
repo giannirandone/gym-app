@@ -1,6 +1,14 @@
 import {
   averageCycleS,
   bestE1rm,
+  DAY_RULES,
+  evaluateDay,
+  lastHardByMuscle,
+  weightIncrease,
+  type DayEval,
+  type DaySession,
+  type NextSessionSuggestion,
+  type WeightIncrease,
   computeBests,
   DEFAULT_FOCUS,
   DEFAULT_SCHEDULE,
@@ -126,8 +134,9 @@ export interface Derived {
   weightRate: Rate | null;
   goals: GoalRow[];
   upcoming: ScheduledSessionRow | null;
+  scheduled: ScheduledSessionRow[];
   streak: StreakInfo;
-  suggestion: { start: string; alternatives: string[]; reason: string } | null;
+  suggestion: NextSessionSuggestion | null;
   nextRoutine: RoutineRow | null;
   lastDoneByRoutine: Map<string, string>;
 }
@@ -243,6 +252,7 @@ export function derive(store: Store, now: Date = new Date()): Derived {
   const weightRate = ratePerWeek(weightTrend);
   const goals = [...store.all('goals')].filter((g) => !g.archived).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
 
+  const scheduled = [...store.all('scheduled_sessions')].sort((a, b) => Date.parse(a.planned_start) - Date.parse(b.planned_start));
   const upcoming =
     [...store.all('scheduled_sessions')]
       .filter((s) => s.status === 'confirmed' && Date.parse(s.planned_start) > now.getTime() - 3 * 3600_000)
@@ -250,8 +260,6 @@ export function derive(store: Store, now: Date = new Date()): Derived {
 
   const starts = doneSessions.map((s) => iso(s.started_at));
   const streak = weeklyStreak(starts, weeklyGoal, nowIso);
-  const last = doneSessions[doneSessions.length - 1];
-  const suggestion = last ? suggestNextSession(iso(last.ended_at ?? last.started_at), nowIso, { schedule }) : null;
 
   const lastDoneByRoutine = new Map<string, string>();
   for (const s of doneSessions) if (s.routine_id) lastDoneByRoutine.set(s.routine_id, iso(s.started_at));
@@ -262,6 +270,18 @@ export function derive(store: Store, now: Date = new Date()): Derived {
       const lb = lastDoneByRoutine.get(b.id) ?? '';
       return la === lb ? a.position - b.position : la < lb ? -1 : 1;
     })[0] ?? null;
+
+  // Next session: muscles of the next routine rest two days after their last hard sets
+  const last = doneSessions[doneSessions.length - 1];
+  const nextMuscles = nextRoutine
+    ? (routineItems.get(nextRoutine.id) ?? []).filter((re) => !pauses.has(re.exercise_id)).map((re) => meta.get(re.exercise_id)?.primaryMuscle).filter((m): m is string => !!m)
+    : [];
+  const suggestion = last
+    ? suggestNextSession(iso(last.ended_at ?? last.started_at), nowIso, {
+        schedule,
+        recovery: nextRoutine && nextMuscles.length ? { lastHard: lastHardByMuscle(records, meta), next: nextMuscles, nextTitle: nextRoutine.name } : null,
+      })
+    : null;
 
   return {
     version: store.version,
@@ -298,6 +318,7 @@ export function derive(store: Store, now: Date = new Date()): Derived {
     weightRate,
     goals,
     upcoming,
+    scheduled,
     streak,
     suggestion,
     nextRoutine,
@@ -429,4 +450,75 @@ export function shortenSuggestion(d: Derived, sessionId: string, nowIso: string)
   const score = (se: SessionExerciseRow) => week.get(d.meta.get(se.exercise_id)?.primaryMuscle ?? '') ?? 0;
   const sorted = [...pool].sort((a, b) => score(b) - score(a) || b.position - a.position);
   return sorted.slice(0, Math.max(1, Math.ceil(pool.length / 2))).map((se) => se.id);
+}
+
+export interface DayInfo extends DayEval {
+  /** local date YYYY-MM-DD */
+  date: string;
+  sessions: { id: string; title: string }[];
+  /** exercises with a new top weight in the rep range: the star */
+  increases: WeightIncrease[];
+  /** a confirmed appointment passed without a session */
+  missed: boolean;
+}
+
+/**
+ * One entry per day with a finished session or a missed appointment in the last `days`.
+ * Planned sets come from the session's plan; sessions imported without a plan are measured
+ * against their routine as it is today.
+ */
+export function trainingDayInfo(d: Derived, days = 371): Map<string, DayInfo> {
+  const from = Date.parse(d.nowIso) - days * 86400000;
+  const groups = new Map<string, { sessions: DaySession[]; increases: WeightIncrease[] }>();
+  for (const r of d.records) {
+    if (Date.parse(r.startedAt) < from) continue;
+    const ses = d.sessionExercises.get(r.id) ?? [];
+    const items = r.routineId ? (d.routineItems.get(r.routineId) ?? []) : [];
+    let planned: Map<string, number> | null = null;
+    const withPlan = ses.filter((se) => se.plan && se.status !== 'added');
+    if (withPlan.length) {
+      planned = new Map();
+      for (const se of withPlan) {
+        if (se.skip_reason === 'paused') continue;
+        const n = se.plan!.targets.length;
+        if (n > 0) planned.set(se.exercise_id, (planned.get(se.exercise_id) ?? 0) + n);
+      }
+    } else if (items.length) {
+      planned = new Map();
+      for (const re of items) {
+        const n = Array.isArray(re.targets) && re.targets.length ? re.targets.length : 3;
+        planned.set(re.exercise_id, (planned.get(re.exercise_id) ?? 0) + n);
+      }
+    }
+    const increases: WeightIncrease[] = [];
+    for (const p of r.performances) {
+      const m = d.meta.get(p.exerciseId);
+      if (!m || m.trackingType !== 'weight_reps') continue;
+      const se = ses.find((x) => x.exercise_id === p.exerciseId);
+      const repMin = se?.plan?.repMin ?? items.find((i) => i.exercise_id === p.exerciseId)?.rep_min ?? DAY_RULES.defaultRepMin;
+      const earlier = (d.performances.get(p.exerciseId) ?? []).filter((x) => x.date < r.startedAt);
+      const hit = weightIncrease(p, earlier, repMin);
+      if (hit) increases.push(hit);
+    }
+    const key = localDate(new Date(r.startedAt));
+    const g = groups.get(key) ?? { sessions: [], increases: [] };
+    g.sessions.push({ id: r.id, title: r.title, startedAt: r.startedAt, planned, performances: r.performances });
+    g.increases.push(...increases);
+    groups.set(key, g);
+  }
+  const out = new Map<string, DayInfo>();
+  for (const [date, g] of groups) {
+    out.set(date, { ...evaluateDay(g.sessions), date, sessions: g.sessions.map((s) => ({ id: s.id, title: s.title })), increases: g.increases, missed: false });
+  }
+  // appointments that passed without a session: red
+  const now = Date.parse(d.nowIso);
+  for (const s of d.scheduled) {
+    const t = Date.parse(s.planned_start);
+    if (t < from || t > now - 12 * 3600_000) continue;
+    if (s.status !== 'confirmed' && s.status !== 'missed') continue;
+    const date = localDate(new Date(t));
+    if (out.has(date)) continue;
+    out.set(date, { color: 'red', done: 0, planned: null, share: null, workSets: 0, short: [], date, sessions: [], increases: [], missed: true });
+  }
+  return out;
 }

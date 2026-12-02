@@ -97,5 +97,5 @@ export function nextTargets(meta: ExerciseMeta, rx: Prescription, last: Performa
     }
   });
   if (idx >= 0) targets[idx] = { ...targets[idx]!, reps: Math.min(rx.repMax, (targets[idx]!.reps ?? 0) + 1) };
-  return decision(fill(targets, rx.sets), tr('prog.addRep'), inputs, 'add-rep');
+  return decision(fill(targets, rx.sets), lastBelow ? tr('prog.addRepBelow', { repMin: rx.repMin }) : tr('prog.addRep'), inputs, 'add-rep');
 }

@@ -7,7 +7,7 @@ const baseUrl = process.env.EXPO_BASE_URL ?? '';
 const config: ExpoConfig = {
   name: 'Gym',
   slug: 'gym-app',
-  version: '1.1.0',
+  version: '1.2.0',
   orientation: 'portrait',
   scheme: 'gymapp',
   userInterfaceStyle: 'automatic',

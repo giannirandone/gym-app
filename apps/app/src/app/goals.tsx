@@ -1,5 +1,5 @@
-import { MUSCLE_KEYS, muscleName, type GoalSpec, type Phase } from '@gym/core';
-import { fmtNum, latestMetric, metricDef, parseNum } from '@gym/data';
+import { MUSCLE_KEYS, muscleName, vtaperSeries, type GoalSpec, type Phase } from '@gym/core';
+import { fmtNum, latestMetric, metricDef, metricTrend, parseNum } from '@gym/data';
 import { useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Card, Chip, ChoiceRow, Field, IconButton, Progress, Row, Screen, Section, Sheet, Stepper, T, toast } from '@/components/ui';
@@ -90,7 +90,10 @@ function AddGoal({ visible, onClose }: { visible: boolean; onClose: () => void }
   const [weeks, setWeeks] = useState(8);
   const [muscle, setMuscle] = useState(d.focus[0] ?? 'shoulders');
   const [sets, setSets] = useState(10);
+  const [ratio, setRatio] = useState('');
   const [title, setTitle] = useState('');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vNow = useMemo(() => vtaperSeries(metricTrend(d, 'shoulders'), metricTrend(d, 'waist')).pop()?.ratio ?? null, [d.version]);
 
   const exercises = useMemo(
     () => d.exercises.filter((e) => e.tracking_type === 'weight_reps').sort((a, b) => (d.performances.get(b.id)?.[0]?.date ?? '').localeCompare(d.performances.get(a.id)?.[0]?.date ?? '')),
@@ -110,6 +113,10 @@ function AddGoal({ visible, onClose }: { visible: boolean; onClose: () => void }
       if (v != null) spec = { kind: 'body', metric, target: v, unit: metricDef(metric).unit, direction: cur && Number(cur.value) < v ? 'up' : 'down', start: cur ? Number(cur.value) : null };
     } else if (kind === 'habit') spec = { kind: 'habit', perWeek, weeks };
     else if (kind === 'volume') spec = { kind: 'volume', muscle, sets };
+    else if (kind === 'vtaper') {
+      const v = parseNum(ratio);
+      if (v != null && v > 1 && v < 2.5) spec = { kind: 'vtaper', target: v, start: vNow };
+    }
     if (!spec) {
       toast(t('goals.incomplete'));
       return;
@@ -123,7 +130,7 @@ function AddGoal({ visible, onClose }: { visible: boolean; onClose: () => void }
   return (
     <Sheet visible={visible} onClose={onClose} title={t('goals.add')} footer={<Button title={t('ui.save')} onPress={save} big />}>
       <ChoiceRow
-        options={(['lift', 'body', 'habit', 'volume'] as const).map((k) => ({ value: k, label: t(`goals.kind_${k}`) }))}
+        options={(['lift', 'body', 'vtaper', 'habit', 'volume'] as const).map((k) => ({ value: k, label: t(`goals.kind_${k}`) }))}
         value={kind}
         onChange={(k) => setKind(k as GoalSpec['kind'])}
       />
@@ -151,6 +158,13 @@ function AddGoal({ visible, onClose }: { visible: boolean; onClose: () => void }
             ))}
           </Row>
           <Field label={`${t('goals.target')} (${metricDef(metric).unit})`} value={value} onChangeText={setValue} keyboardType="decimal-pad" placeholder={latestMetric(d, metric) ? fmtNum(Number(latestMetric(d, metric)!.value), 1) : ''} />
+        </>
+      ) : null}
+      {kind === 'vtaper' ? (
+        <>
+          <Field label={t('goals.vtaperTarget')} value={ratio} onChangeText={setRatio} keyboardType="decimal-pad" placeholder={vNow != null ? fmtNum(Math.round((vNow + 0.05) * 100) / 100, 2) : '1,5'} />
+          <T v="small">{vNow != null ? t('goals.vtaperNow', { v: fmtNum(vNow, 2) }) : t('goals.vtaperMeasure')}</T>
+          <T v="small">{t('goals.vtaperHint')}</T>
         </>
       ) : null}
       {kind === 'habit' ? (

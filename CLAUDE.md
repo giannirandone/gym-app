@@ -14,6 +14,15 @@ aus einer Expo-Codebasis, Daten in Supabase. Sprachen Deutsch (Anrede „du“) 
 - Sync, Offline und Konto sind selbstverständlich und werden nicht als Feature beworben (Anzeige nur bei Problemen).
 - Analyse nur mit belastbarer Grundlage: jede Aussage hat eine Quelle in `packages/core/src/refs.ts`, lieber genau und begrenzt als wolkig.
 - Die Engine ist deterministisch und getestet; jede Zieländerung hat einen Grundtext.
+- Gleiche Übung, gleiche Werte: Nach einer Session rechnet jede aktive Routine mit dieser Übung von der neuen
+  Leistung aus weiter, in ihrem eigenen Wdh.-Bereich (Entscheidung vom 02.12.2026). Varianten mit anderem
+  Gewicht (Griff, Fußstellung) sind eigene Übungen.
+- Farben sind eine Sprache: Volumen je Muskel rot unter 4, gelb 4–9, grün ab 10 harten Sätzen pro Woche
+  (Giannis Festlegung). Trainingstage nutzen dieselbe Palette plus Blau: blau alles geschafft, grün ab 95 % und
+  jede Übung 2 Sätze, gelb weniger (auch ein halbes Training), rot unter einem Drittel, ohne Plan unter 4 Sätzen
+  oder Termin verstrichen. Stern = neues Höchstgewicht im Wdh.-Bereich (`days.ts`).
+- Bewertungen messen zuerst am eigenen Ziel (V-Taper statt Normwert, Hebel für eigene Ziele vorn);
+  Normwerte (Taille zu Größe, FFMI) bleiben als Gesundheits- bzw. Vergleichsrahmen sichtbar.
 - Keine persönlichen Daten ins Repo (Repo ist öffentlich). Hevy-Exporte, Importdateien,
   echte Trainingsdaten bleiben außerhalb (`fixtures/private/` ist ignoriert).
 
@@ -21,13 +30,13 @@ aus einer Expo-Codebasis, Daten in Supabase. Sprachen Deutsch (Anrede „du“) 
 
 | Pfad | Inhalt |
 | --- | --- |
-| `packages/core` | Engine: Doppelprogression (RIR, Gewichtsstufen), Wiedereinstieg, Dropsatz, Plausibilität, PRs, Volumen, Serie, Zusammenfassung mit Ranking, Terminvorschlag, Analyse (Heatmap, Trends, Hebel), Körper (Trend, Navy, FFMI, Taille/Größe), Badges, Ziele, Zeiten, Quellen (`refs.ts`), Texte de/en (`i18n.ts`). Reines TS, Vitest. |
+| `packages/core` | Engine: Doppelprogression (RIR, Gewichtsstufen), Wiedereinstieg, Dropsatz, Plausibilität, PRs, Volumen, Serie, Zusammenfassung mit Ranking, Terminvorschlag nach Muskel-Erholung (2 Kalendertage je Muskel, ACSM), Analyse (Heatmap nach KW, Trends, Hebel mit Zielbezug), Tagesbewertung und Stern (`days.ts`), Oktagon mit 8 Bereichen (`groups.ts`), Körper (Trend, Navy, FFMI, Taille/Größe, V-Taper), Badges, Ziele (inkl. V-Taper), Zeiten, Quellen (`refs.ts`), Texte de/en (`i18n.ts`). Reines TS, Vitest. |
 | `packages/data` | Zeilentypen, `Store` (In-Memory + KV-Persistenz, Dirty-Tracking), `SyncEngine` (Push-Upsert, Pull per Cursor, Realtime), `Gym` (alle Aktionen, Rückgängig-Stapel), `derive()` (abgeleitete Sicht), Messwert-Arten und CSV-Import (`metrics.ts`), Start-Übungsbibliothek (`catalog.ts`), Formatierung de/en. |
 | `apps/app` | Expo SDK 58, Expo Router (`src/app`), läuft als Android-App und Web-SPA. |
 | `supabase/migrations` | Schema. Angewendet über das Supabase-MCP (Projekt `kbzgvnapifiuzhopttvw`, eu-central-1). |
 | `supabase/functions/signup` | Registrierung: legt bestätigte Konten über die Admin-API an (verify_jwt aus, prüft E-Mail und Passwortlänge). |
 | `scripts/hevy-import.ts` | Erster Import eines Hevy-Exports (Altbestand: schrieb `user_id` NULL für den inzwischen entfernten Claim; für neue Konten `user_id` direkt setzen). |
-| `scripts/hevy-sync.ts` | Abgleich mit Hevy: neue Übungen, Routinen (Ziele per Engine) und Workouts, idempotent über `external_id`. |
+| `scripts/hevy-sync.ts` | Abgleich mit Hevy: neue Übungen, Routinen (Ziele per Engine) und Workouts, idempotent über `external_id`; zieht Ziele aller aktiven Routinen nach. DB-Zustand vorher mit `scripts/hevy-db.sql`. |
 
 ## Befehle
 
@@ -53,25 +62,31 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
   gerätelokal (`gymlocal:prefs`) und werden beim Start gelesen; Wechsel = App-Neustart (`reloadAppAsync`).
 - `metrics`: alle Messwerte (Gewicht, Umfänge, Schlaf, …) als `kind` + `value`; neue Arten nur in `metrics.ts`.
   `body_measurements` ist Altbestand (Version 1.0), wird nicht mehr synchronisiert.
-- `goals`: eigene Ziele (`lift`, `body`, `habit`, `volume`), `achieved_at` beim ersten Erreichen.
+- `goals`: eigene Ziele (`lift`, `body`, `habit`, `volume`, `vtaper` = Schulter durch Taille), `achieved_at` beim ersten Erreichen.
 - `routine_exercises.targets_updated_at`: wann Ziele zuletzt gesetzt wurden; der Wiedereinstieg zählt ab dem
   späteren Datum von letzter Ausführung und Zielsetzung (keine doppelte Reduktion nach einem Neustart).
 - RLS: nur eigene Zeilen. Registrierung offen über die Edge Function `signup` (sofort bestätigt, keine Mail).
   Passwort-Reset braucht eigenen SMTP in Supabase (Standard-SMTP liefert nur an Team-Adressen).
 - `session_exercises.plan` speichert das Ziel des Tages (Wdh.-Bereich, Pause, Ziele, Wiedereinstieg).
-  Nach dem Training schreibt `finishSession` neue Ziele in `routine_exercises.targets`.
+  Nach dem Training schreibt `finishSession` neue Ziele in `routine_exercises.targets`, für die eigene Routine und
+  jede andere aktive Routine mit derselben Übung (Grundtext dann „Aus <Routine>: …“, `next[].routineId`).
+- Tagesfarben (`trainingDayInfo`): geplante Sätze aus `plan`; Hevy-Sessions ohne Plan werden an der heutigen
+  Routine gemessen. Verstrichene bestätigte Termine ohne Training sind rote Tage.
 
 ## Hevy-Abgleich (wenn in Hevy trainiert wurde)
 
 1. Per Hevy-Connector alle Workouts (`get_user_workouts`, alle Seiten) und Routinen (`get_user_routines`) holen,
    als `workouts.json` (Array) und `routines.json` in einen Ordner **außerhalb des Repos** legen.
-2. DB-Zustand als `db.json` exportieren (SQL siehe Kopf von `scripts/hevy-sync.ts`: user_id, exercises, routines,
-   sessions = vorhandene external_ids, history = Sätze als Tokens).
+2. DB-Zustand mit `scripts/hevy-db.sql` exportieren (E-Mail bzw. User-ID einsetzen, Spalte `db` als `db.json`).
+   Große Ergebnisse legt das MCP als Datei ab: JSON aus dem `untrusted-data`-Block ziehen.
 3. Für unbekannte Übungen `templates.json` aus `search_hevy_exercises` anlegen (Muskeln, Gerät).
 4. `npx tsx scripts/hevy-sync.ts <ordner> > sync.sql` (mit `SUMMARY=1` Vorschau auf stderr), dann per Supabase-MCP ausführen.
-   Routinen aus dem neuesten Hevy-Ordner werden aktiv, alle anderen archiviert. Ziele: Hevy-Gewicht als Startwert,
-   Wiederholungen aus dem letzten e1RM geschätzt; gleiches Gewicht wie zuletzt → Engine (`nextTargets`).
-   `targets_updated_at` = Bearbeitungsdatum der Hevy-Routine.
+   Routinen aus dem neuesten Hevy-Ordner werden aktiv, alle anderen archiviert. Ziele neuer Routinen: Hevy-Gewicht als
+   Startwert, Wiederholungen aus dem letzten e1RM geschätzt; gleiches Gewicht wie zuletzt → Engine (`nextTargets`),
+   `targets_updated_at` = Bearbeitungsdatum der Hevy-Routine. Neue Workouts bestehender Routinen ziehen deren Ziele per
+   Engine nach, wie `finishSession` in der App (außer die Ziele sind jünger als das Workout).
+   Einheiten: Hevy speichert kg (Faktor 2,20462); `detectEnteredUnit` erkennt getippte lb (auch 72,5 oder 36,8).
+   Übungen ohne bisherige Sätze bekommen beim ersten Workout die dort getippte Einheit.
 
 ## App-Konventionen
 
@@ -83,6 +98,8 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
 - Plattformdateien: `*.native.ts` für Android (Polyfills, Haptik), `*.ts` fürs Web.
 - Supabase-URL/Key in `src/lib/supabase.ts` (öffentlich by design), per `EXPO_PUBLIC_SUPABASE_URL` überschreibbar (Tests).
 - Zurück zu den Tabs mit `goHome(router)`, nie `router.replace('/')` (sonst doppelte Tab-Instanz).
+- Schaubilder (`components/charts.tsx`): Details über eine Zeile oberhalb (`DetailLine`), im Web per Hover, in der
+  App per Tippen; Vergrößern über `ZoomButton` + `ZoomModal` (Web: Panel, App: Vollbild mit mehr Verlauf).
 
 ## Build und Auslieferung
 

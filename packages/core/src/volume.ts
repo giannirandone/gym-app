@@ -43,3 +43,19 @@ export function daysSinceMuscle(sessions: SessionRecord[], meta: Map<string, Exe
   for (const [k, v] of last) out.set(k, Math.floor((now - new Date(v).getTime()) / 86400000));
   return out;
 }
+
+/** When each muscle last got a hard set as main muscle: end of that session (ISO), for recovery. */
+export function lastHardByMuscle(sessions: SessionRecord[], meta: Map<string, ExerciseMeta>): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const s of sessions) {
+    const at = s.endedAt ?? s.startedAt;
+    for (const p of s.performances) {
+      const m = meta.get(p.exerciseId);
+      if (!m?.primaryMuscle || m.trackingType === 'distance_duration' || m.trackingType === 'floors_duration') continue;
+      if (!p.sets.some((x) => isWorkSet(x) && isHardSet(x))) continue;
+      const prev = last.get(m.primaryMuscle);
+      if (!prev || at > prev) last.set(m.primaryMuscle, at);
+    }
+  }
+  return last;
+}

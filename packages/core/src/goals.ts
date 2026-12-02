@@ -4,13 +4,15 @@ import { isWorkSet, toKg } from './units';
 import { weekKey } from './streak';
 import { weeklyMuscleSets } from './analysis';
 import { muscleName, num, tr } from './i18n';
-import type { DatedValue } from './body';
+import { vtaperSeries, type DatedValue } from './body';
 
 export type GoalSpec =
   | { kind: 'lift'; exerciseId: string; load: number; unit: Unit; reps: number }
   | { kind: 'body'; metric: string; target: number; unit: string; direction: 'down' | 'up'; start?: number | null }
   | { kind: 'habit'; perWeek: number; weeks: number }
-  | { kind: 'volume'; muscle: string; sets: number };
+  | { kind: 'volume'; muscle: string; sets: number }
+  /** shoulder circumference / waist circumference, target chosen by you */
+  | { kind: 'vtaper'; target: number; start?: number | null };
 
 export interface GoalEval {
   achieved: boolean;
@@ -45,6 +47,8 @@ export function goalTitle(g: GoalSpec, meta: Map<string, ExerciseMeta>, metricLa
       return tr('goal.habit', { n: g.weeks, perWeek: g.perWeek });
     case 'volume':
       return tr('goal.volume', { muscle: muscleName(g.muscle), sets: g.sets });
+    case 'vtaper':
+      return tr('goal.vtaper', { v: num(g.target, 2) });
   }
 }
 
@@ -120,6 +124,18 @@ export function evaluateGoal(g: GoalSpec, ctx: GoalContext): GoalEval {
       const avg = rows.find((r) => r.muscle === g.muscle)?.avg4 ?? 0;
       const achieved = avg >= g.sets;
       return { achieved, achievedAt: achieved ? ctx.nowIso : null, progress: clamp01(avg / g.sets), current: num(avg, 1), target: String(g.sets) };
+    }
+    case 'vtaper': {
+      const series = vtaperSeries(ctx.metricTrend('shoulders'), ctx.metricTrend('waist'));
+      const since = ctx.since.slice(0, 10);
+      const relevant = series.filter((p) => p.date >= since);
+      const cur = series[series.length - 1]?.ratio ?? null;
+      const startVal = g.start ?? relevant[0]?.ratio ?? cur;
+      const hit = relevant.find((p) => p.ratio >= g.target);
+      let progress = 0;
+      if (cur != null && startVal != null && g.target > startVal) progress = clamp01((cur - startVal) / (g.target - startVal));
+      else if (cur != null && cur >= g.target) progress = 1;
+      return { achieved: !!hit, achievedAt: hit ? `${hit.date}T12:00:00.000Z` : null, progress: hit ? 1 : progress, current: cur != null ? num(cur, 2) : '–', target: num(g.target, 2) };
     }
   }
 }

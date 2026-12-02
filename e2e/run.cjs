@@ -91,6 +91,41 @@ const state = async () => (await fetch(`${API}/__state?full=1`)).json();
       await waitText(text);
       await shot(href.slice(1));
     }
+    // analysis: hover a heatmap cell, the octagon slider, the large view
+    await tab('/analysis');
+    await waitText('Größte Hebel');
+    await page.screenshot({ path: `${OUT}/${String(++n).padStart(2, '0')}-analysis-full.png`, fullPage: true });
+    const cell = await page.$('[aria-label^="Latissimus 4"]');
+    if (cell) {
+      await cell.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await cell.hover();
+      await sleep(300);
+      await shot('analysis-heat-hover');
+    }
+    await label('Eine Session zurück');
+    await sleep(300);
+    await page.evaluate(() => [...document.querySelectorAll('div')].find((e) => e.textContent === 'Verteilung' && e.offsetParent)?.scrollIntoView({ block: 'start' }));
+    await sleep(300);
+    await shot('analysis-radar');
+    await page.evaluate(() => [...document.querySelectorAll('div')].find((e) => e.textContent === 'Trainingstage' && e.offsetParent)?.scrollIntoView({ block: 'start' }));
+    await sleep(300);
+    const day = await page.$('[aria-label*="★"]');
+    if (day) {
+      await day.hover();
+      await sleep(300);
+    }
+    await shot('analysis-days');
+    await label('Vergrößern', 2);
+    await sleep(800);
+    await shot('analysis-days-zoom');
+    await label('Schließen');
+    await sleep(500);
+    await tab('/body');
+    await waitText('V-TAPER');
+    await page.evaluate(() => [...document.querySelectorAll('div')].find((e) => e.textContent === 'V-TAPER (SCHULTER ZU TAILLE)' && e.offsetParent)?.scrollIntoView({ block: 'start' }));
+    await sleep(400);
+    await shot('body-vtaper');
+
     // history detail with inline editing and undo
     await tab('/history');
     await sleep(400);
@@ -118,6 +153,16 @@ const state = async () => (await fetch(`${API}/__state?full=1`)).json();
     await page.setViewport({ width: 1280, height: 900 });
     await sleep(600);
     await shot('analysis-desktop');
+    await label('Enlarge', 0);
+    await sleep(800);
+    const wcell = await page.$('[aria-label^="Lats W"]');
+    if (wcell) {
+      await wcell.hover();
+      await sleep(300);
+    }
+    await shot('analysis-desktop-zoom');
+    await label('Close');
+    await sleep(400);
     await page.setViewport({ width: 412, height: 915, isMobile: true, hasTouch: true });
     await page.evaluate(() => localStorage.setItem('gymlocal:prefs', JSON.stringify({ theme: 'dark', lang: 'de' })));
 
@@ -125,7 +170,10 @@ const state = async () => (await fetch(`${API}/__state?full=1`)).json();
     const app = st.db.sessions.filter((s) => s.source === 'app');
     console.log('sessions from app:', app.length, 'status', app[0]?.status, 'next targets:', JSON.stringify(app[0]?.summary?.next?.[0]?.after));
     console.log('settings prefs:', JSON.stringify(st.db.user_settings[0]?.prefs));
-    ok = app.length === 1 && app[0].status === 'done';
+    const upperIds = new Set(st.db.routines.filter((r) => r.name === 'Oberkörper').map((r) => r.id));
+    const synced = st.db.routine_exercises.filter((r) => upperIds.has(r.routine_id) && String(r.targets_reason || '').startsWith('Aus Ganzkörper'));
+    console.log('upper-body targets moved on from the whole-body session:', synced.length);
+    ok = app.length === 1 && app[0].status === 'done' && synced.length >= 1;
   } catch (e) {
     console.log('FAILED', e.message);
     await shot('failure');

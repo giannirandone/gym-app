@@ -351,26 +351,32 @@ export class Gym {
     const history = d.records.filter((r) => r.id !== sessionId);
     const summary = summarizeSession({ session: record, history, meta: d.meta, weeklyGoal: d.weeklyGoal, nowIso: endedAt, focus: d.focus });
 
+    // Every routine that holds an exercise moves on with it: the session's own routine and all other
+    // active routines (same exercise on day A and day C: C continues from what you did on A).
     const next: NextTargetChange[] = [];
-    if (session.routine_id) {
-      const items = d.routineItems.get(session.routine_id) ?? [];
-      for (const perf of record.performances) {
-        if (!perf.sets.length) continue;
-        const re = items.find((i) => i.exercise_id === perf.exerciseId);
-        const ex = d.exerciseById.get(perf.exerciseId);
-        if (!re || !ex) continue;
-        const se = ses.find((x) => x.exercise_id === perf.exerciseId);
-        const previous = (d.performances.get(perf.exerciseId) ?? []).filter((p) => p.sessionId !== sessionId);
+    const own = session.routine_id;
+    const activeIds = new Set(d.activeRoutines.map((r) => r.id));
+    for (const perf of record.performances) {
+      if (!perf.sets.length) continue;
+      const ex = d.exerciseById.get(perf.exerciseId);
+      if (!ex) continue;
+      const se = ses.find((x) => x.exercise_id === perf.exerciseId);
+      const previous = (d.performances.get(perf.exerciseId) ?? []).filter((p) => p.sessionId !== sessionId);
+      const holders = [...d.routineItems.entries()].filter(([rid]) => rid === own || activeIds.has(rid)).flatMap(([, items]) => items.filter((i) => i.exercise_id === perf.exerciseId));
+      for (const re of holders) {
+        const isOwn = re.routine_id === own;
         let dec: Decision = nextTargets(metaOf(ex), rxOf(re, perf), perf, previous);
-        if (se?.plan?.comeback && se.plan.baseTargets.length && metPlan(perf, se.plan.targets) && dec.ruleId !== 'hold-pain') {
+        if (isOwn && se?.plan?.comeback && se.plan.baseTargets.length && metPlan(perf, se.plan.targets) && dec.ruleId !== 'hold-pain') {
           dec = { targets: se.plan.baseTargets, ruleId: 'comeback-return', ruleVersion: 1, reason: tr('cb.return'), inputs: {} };
         }
         if (!dec.targets.length) continue;
-        next.push({ exerciseId: perf.exerciseId, before: se?.plan?.targets ?? re.targets, after: dec.targets, reason: dec.reason, ruleId: dec.ruleId });
-        this.store.patch('routine_exercises', re.id, { targets: dec.targets, targets_reason: dec.reason, targets_updated_at: endedAt });
+        const reason = isOwn ? dec.reason : `${tr('prog.fromRoutine', { routine: session.title })} ${dec.reason}`;
+        next.push({ exerciseId: perf.exerciseId, before: isOwn ? (se?.plan?.targets ?? re.targets) : re.targets, after: dec.targets, reason, ruleId: dec.ruleId, routineId: isOwn ? null : re.routine_id });
+        this.store.patch('routine_exercises', re.id, { targets: dec.targets, targets_reason: reason, targets_updated_at: endedAt });
       }
     }
-    const suggestion = suggestNextSession(endedAt, endedAt, { schedule: d.schedule });
+    const after = this.d;
+    const suggestion = after.suggestion ? { start: after.suggestion.start, alternatives: after.suggestion.alternatives, reason: after.suggestion.reason, waitFor: after.suggestion.waitFor } : suggestNextSession(endedAt, endedAt, { schedule: d.schedule });
     const stored: StoredSummary = { ...summary, next, suggestion };
     this.store.patch('sessions', sessionId, { summary: stored });
 
