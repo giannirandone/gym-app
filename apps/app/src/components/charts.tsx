@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ComponentRef, type ReactNode } from 're
 import { Modal, PanResponder, Platform, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Line, Path, Polygon, Text as SvgText } from 'react-native-svg';
-import type { DayColor, VolumeBand } from '@gym/core';
+import type { DayColor, VolumeShade } from '@gym/core';
 import { fmtNum, type DayInfo } from '@gym/data';
 import { t } from '@/lib/i18n';
 import { C, R, S } from '@/lib/theme';
@@ -219,14 +219,22 @@ export function HBars({ rows, unit = '', target }: { rows: { label: string; valu
   );
 }
 
-/** Colors of the volume bands. The training days use the same palette (plus blue). */
-export const BAND_COLOR: Record<VolumeBand, string> = {
+/**
+ * Colors of the volume bands. The training days use the same palette. 'open' (a running week below
+ * the recommendation) is only an outline, 'other' (a muscle that is not rated) a neutral grey.
+ */
+export const BAND_COLOR: Record<VolumeShade, string> = {
   none: C.surface2,
   low: C.bad + 'aa',
   moderate: C.warn + 'aa',
   target: C.good + 'cc',
   high: C.blue + 'cc',
+  open: 'transparent',
+  other: C.faint + '66',
 };
+
+/** Dot colors in the octagon: unrated areas grey, a rated area without a set red. */
+const DOT_COLOR = (s: VolumeShade) => (s === 'none' || s === 'other' || s === 'open' ? C.faint : BAND_COLOR[s]);
 
 export const DAY_COLOR: Record<DayColor, string> = {
   blue: BAND_COLOR.high,
@@ -238,12 +246,14 @@ export const DAY_COLOR: Record<DayColor, string> = {
 /** Gold for the star of a weight increase, with a dark rim so it shows on yellow too. */
 export const STAR_COLOR = '#F5C518';
 
-/** Small colored square with a label, for legends. */
-export function LegendItem({ color, label, star }: { color?: string; label: string; star?: boolean }) {
+/** Small colored square with a label, for legends. `outline` draws an empty frame instead. */
+export function LegendItem({ color, label, star, outline }: { color?: string; label: string; star?: boolean; outline?: boolean }) {
   return (
     <Row gap={6}>
       {star ? (
         <Text style={{ color: STAR_COLOR, fontSize: 13, textShadowColor: 'rgba(0,0,0,0.55)', textShadowRadius: 1.5 }}>★</Text>
+      ) : outline ? (
+        <View style={{ width: 12, height: 12, borderRadius: 3, borderWidth: 1.5, borderColor: C.faint }} />
       ) : (
         <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: color }} />
       )}
@@ -280,7 +290,7 @@ export function Heatmap({
   columns: string[];
   /** label under the row names, for the column header row (e.g. "KW") */
   columnsTitle?: string;
-  band: (v: number, strong: boolean) => VolumeBand;
+  band: (v: number, strong: boolean, col: number) => VolumeShade;
   detail?: (row: number, col: number) => string;
   colDetail?: (col: number) => string;
   rowLabelWidth?: number;
@@ -299,15 +309,27 @@ export function Heatmap({
         <View key={r.key} style={{ flexDirection: 'row', gap: 3, height: H }}>
           {r.values.map((v, ci) => {
             const on = !!active && active.c === ci && (active.r === ri || active.r < 0);
+            const shade = band(v, !!r.strong, ci);
+            const open = shade === 'open';
+            const muted = open || shade === 'other';
             return (
               <Pressable
                 key={ci}
                 accessibilityLabel={`${r.label} ${columns[ci]}: ${fmtNum(v, 1)}`}
                 onHoverIn={() => setActive({ r: ri, c: ci })}
                 onPress={() => toggle(ri, ci)}
-                style={{ ...cellBox, height: H, borderRadius: 3, backgroundColor: BAND_COLOR[band(v, !!r.strong)], alignItems: 'center', justifyContent: 'center', borderWidth: on ? 2 : 0, borderColor: C.text }}
+                style={{
+                  ...cellBox,
+                  height: H,
+                  borderRadius: 3,
+                  backgroundColor: BAND_COLOR[shade],
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: on ? 2 : open ? 1.5 : 0,
+                  borderColor: on ? C.text : C.faint,
+                }}
               >
-                {v > 0 ? <Text style={{ color: C.text, fontSize: cell ? 11 : 9, fontWeight: '700' }}>{Math.round(v)}</Text> : null}
+                {v > 0 ? <Text style={{ color: muted ? C.dim : C.text, fontSize: cell ? 11 : 9, fontWeight: '700' }}>{Math.round(v)}</Text> : null}
               </Pressable>
             );
           })}
@@ -476,7 +498,7 @@ export function Radar({
   compare?: Record<string, number> | null;
   size: number;
   label: (k: string) => string;
-  band: (v: number) => VolumeBand;
+  band: (v: number, key: string) => VolumeShade;
 }) {
   const n = keys.length;
   const cx = size / 2;
@@ -518,7 +540,7 @@ export function Radar({
       <Polygon points={poly(vals)} fill={C.accent + '40'} stroke={C.accent} strokeWidth={2.5} strokeLinejoin="round" />
       {vals.map((v, i) => {
         const [x, y] = pt(i, v);
-        return <Circle key={`p${i}`} cx={x} cy={y} r={4.5} fill={BAND_COLOR[band(v)] === BAND_COLOR.none ? C.bad : BAND_COLOR[band(v)]} stroke={C.surface} strokeWidth={1.5} />;
+        return <Circle key={`p${i}`} cx={x} cy={y} r={4.5} fill={DOT_COLOR(band(v, keys[i]!))} stroke={C.surface} strokeWidth={1.5} />;
       })}
       {keys.map((k, i) => {
         const a = ang(i);

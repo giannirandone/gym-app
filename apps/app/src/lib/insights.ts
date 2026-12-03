@@ -1,4 +1,4 @@
-import { computeBadges, evaluateGoal, goalTitle, levers, type GoalEval, type GoalSpec } from '@gym/core';
+import { computeBadges, evaluateGoal, goalTitle, levers, ratedMuscles, type GoalEval, type GoalSpec } from '@gym/core';
 import { metricTrend, prDates, sessionVolumes, type GoalRow } from '@gym/data';
 import { useEffect, useMemo } from 'react';
 import { useGym } from './gym';
@@ -65,10 +65,21 @@ export function useLevers(limit = 3) {
           nowIso: d.nowIso,
           phase: d.prefs.phase ?? null,
           weightRate: d.weightRate,
+          goals: d.goals.map((g) => ({ title: g.title || goalTitle(g.params as GoalSpec, d.meta, metricLabel), spec: g.params as GoalSpec })),
         },
         limit,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [d.version, limit],
+  );
+}
+
+/** Muscles the analysis rates (focus plus the muscles of your goals), the same list the levers use. */
+export function useRatedMuscles(): string[] {
+  const { d } = useGym();
+  return useMemo(
+    () => ratedMuscles(d.focus, d.goals.map((g) => g.params as GoalSpec)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [d.version],
   );
 }

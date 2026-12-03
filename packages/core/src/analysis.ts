@@ -64,7 +64,8 @@ export type VolumeBand = 'none' | 'low' | 'moderate' | 'target' | 'high';
  * Each limit is one more detectable step of growth in the dose-response meta-regression of Pelland et
  * al. 2025: the minimum effective dose is about 4 sets, the next detectable step needs about 6 more
  * sets (10), the one after that about 8.5 more (18.5). Beyond that growth still rises on average, with
- * smaller returns per set, and above about 25 sets there are few studies.
+ * smaller returns per set, and above about 25 sets there are few studies. 10 is also the weekly volume
+ * the ACSM position stand of 2026 recommends for muscle growth (10 sets or more per week).
  */
 export const VOLUME_LOW = 4;
 export const VOLUME_TARGET = 10;
@@ -77,6 +78,21 @@ export function volumeBand(setsPerWeek: number): VolumeBand {
   if (setsPerWeek < VOLUME_TARGET) return 'moderate';
   if (setsPerWeek < VOLUME_HIGH) return 'target';
   return 'high';
+}
+
+/** How a cell of the heatmap or a point of the octagon is shown: a band, an open week or unrated. */
+export type VolumeShade = VolumeBand | 'open' | 'other';
+
+/**
+ * Only rated muscles (focus and goal muscles) get a band; the others are shown neutral with their
+ * number, since you did not make them a priority. A week that is still running is rated once it has
+ * reached the recommendation (10 sets); before that it stays open, because the sets still to come
+ * would change the color. A rated muscle without a set in a finished week is 'low'.
+ */
+export function volumeShade(setsPerWeek: number, opts: { rated: boolean; running?: boolean }): VolumeShade {
+  if (!opts.rated) return setsPerWeek > 0 ? 'other' : 'none';
+  if (opts.running && setsPerWeek < VOLUME_TARGET) return 'open';
+  return setsPerWeek > 0 ? volumeBand(setsPerWeek) : 'low';
 }
 
 /** ISO 8601 calendar week of a local date ("KW 47"). */
@@ -181,6 +197,15 @@ export function goalMuscles(spec: GoalSpec): string[] {
   return [];
 }
 
+/**
+ * Muscles the analysis rates: your focus muscles (the defaults if you chose none) plus the muscles your
+ * goals depend on. Heatmap, octagon and levers use the same list.
+ */
+export function ratedMuscles(focus: string[] | null | undefined, goals: GoalSpec[]): string[] {
+  const base = focus?.length ? focus : DEFAULT_FOCUS;
+  return [...new Set([...base, ...goals.flatMap(goalMuscles)])];
+}
+
 /** Goals score higher: a lever that serves one of your goals comes first among equals. */
 const GOAL_BONUS = 15;
 
@@ -207,8 +232,7 @@ export function levers(input: LeverInput, limit = 3): Lever[] {
   const goals = input.goals ?? [];
   const goalFor = (pred: (g: LeverGoal) => boolean) => goals.find(pred)?.title ?? null;
   const muscleGoal = (m: string) => goalFor((g) => goalMuscles(g.spec).includes(m));
-  const baseFocus = input.focus?.length ? input.focus : DEFAULT_FOCUS;
-  const focus = [...new Set([...baseFocus, ...goals.flatMap((g) => goalMuscles(g.spec))])];
+  const focus = ratedMuscles(input.focus, goals.map((g) => g.spec));
   const out: Lever[] = [];
 
   // volume in focus muscles (average of the last 4 completed weeks), one lever for all of them

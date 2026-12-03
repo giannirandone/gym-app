@@ -49,6 +49,12 @@ export const REFS = {
     source: 'Sports Med 56:481–505',
     url: 'https://doi.org/10.1007/s40279-025-02344-w',
   },
+  acsm2026: {
+    short: 'ACSM 2026 (Currier et al.)',
+    title: 'American College of Sports Medicine Position Stand. Resistance Training Prescription for Muscle Function, Hypertrophy, and Physical Performance in Healthy Adults: An Overview of Reviews',
+    source: 'Med Sci Sports Exerc 58(4):851–872',
+    url: 'https://doi.org/10.1249/MSS.0000000000003897',
+  },
   recovery: {
     short: 'Garber et al. 2011 (ACSM)',
     title: 'Quantity and quality of exercise for developing and maintaining cardiorespiratory, musculoskeletal, and neuromotor fitness in apparently healthy adults',

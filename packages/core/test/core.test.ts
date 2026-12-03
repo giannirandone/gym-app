@@ -4,6 +4,7 @@ import {
   suggestDropset, suggestNextSession, summarizeSession, weeklyStreak, roundToGrid, setLang,
   computeBadges, evaluateGoal, levers, navyBodyFat, ratePerWeek, sessionTiming, trendSeries, volumeBand, weeklyMuscleSets,
   evaluateDay, groupSets, groupSnapshots, isoWeek, lastHardByMuscle, vtaperSeries, weightIncrease,
+  volumeShade, ratedMuscles, DEFAULT_FOCUS,
   type ExerciseMeta, type Performance, type SessionRecord, type SetRecord,
 } from '../src';
 
@@ -197,6 +198,25 @@ describe('1.1 engine', () => {
     expect(volumeBand(18)).toBe('target');
     expect(volumeBand(18.5)).toBe('high');
     expect(volumeBand(24)).toBe('high');
+  });
+  it('only rated muscles get a band, and a running week only once it reached the recommendation', () => {
+    // a muscle you did not prioritize is shown neutral, whatever the number
+    expect(volumeShade(1.5, { rated: false })).toBe('other');
+    expect(volumeShade(12, { rated: false })).toBe('other');
+    expect(volumeShade(0, { rated: false })).toBe('none');
+    // finished week: the bands, and no set at all is red
+    expect(volumeShade(0, { rated: true })).toBe('low');
+    expect(volumeShade(6, { rated: true })).toBe('moderate');
+    // running week: open below 10, rated from 10 on (the sets still to come can only raise it)
+    expect(volumeShade(0, { rated: true, running: true })).toBe('open');
+    expect(volumeShade(7, { rated: true, running: true })).toBe('open');
+    expect(volumeShade(10, { rated: true, running: true })).toBe('target');
+    expect(volumeShade(20, { rated: true, running: true })).toBe('high');
+  });
+  it('rated muscles: your focus (or the defaults) plus the muscles of your goals', () => {
+    expect(ratedMuscles(['chest'], [{ kind: 'vtaper', target: 1.6 }])).toEqual(['chest', 'shoulders', 'lats']);
+    expect(ratedMuscles(null, [])).toEqual(DEFAULT_FOCUS);
+    expect(ratedMuscles(['biceps'], [{ kind: 'volume', muscle: 'calves', sets: 10 }])).toEqual(['biceps', 'calves']);
   });
   it('heatmap and levers: a focus muscle below 10 sets comes first', () => {
     const meta = new Map<string, ExerciseMeta>([['vt', machine('vt', 5, 'kg', 'lats')]]);

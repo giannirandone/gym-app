@@ -12,7 +12,8 @@ import {
   navyBodyFat,
   RATE_RANGE,
   REFS,
-  volumeBand,
+  VOLUME_TARGET,
+  volumeShade,
   vtaperSeries,
   waistToHeight,
   weeklyMuscleSets,
@@ -29,7 +30,7 @@ import { Badge, Button, Card, Progress, Row, Screen, T } from '@/components/ui';
 import { openUrl } from '@/lib/calendar';
 import { useGym } from '@/lib/gym';
 import { t } from '@/lib/i18n';
-import { useGoalEvals, useLevers } from '@/lib/insights';
+import { useGoalEvals, useLevers, useRatedMuscles } from '@/lib/insights';
 import { C, R, S, WIDE } from '@/lib/theme';
 
 const DAY = 86400000;
@@ -42,55 +43,62 @@ export default function Analysis() {
   const wide = width >= 1000;
   const levers = useLevers(3);
   const goals = useGoalEvals();
-  const refsUsed = new Set<RefKey>(['dose', 'volume']);
+  const ratedList = useRatedMuscles();
+  const refsUsed = new Set<RefKey>(['acsm2026', 'dose', 'volume']);
   levers.forEach((l) => l.ref && refsUsed.add(l.ref));
 
   // ---------------------------------------------------------------- volume per muscle (calendar weeks)
+  // rated muscles (focus and goal muscles) first and in color, the others neutral below
   const heat = useMemo(() => weeklyMuscleSets(d.records, d.meta, d.nowIso, 26), [d.records, d.meta, d.nowIso]);
   const heatRows = useMemo(() => {
     const byMuscle = new Map(heat.rows.map((r) => [r.muscle, r]));
-    const focus = d.focus.map((m) => byMuscle.get(m) ?? { muscle: m, weeks: new Array(heat.weekStarts.length).fill(0), avg4: 0 });
-    const rest = heat.rows.filter((r) => !d.focus.includes(r.muscle) && r.weeks.some((v) => v > 0)).sort((a, b) => b.avg4 - a.avg4);
-    return [...focus.map((r) => ({ ...r, strong: true })), ...rest.map((r) => ({ ...r, strong: false }))];
-  }, [heat, d.focus]);
+    const top = ratedList.map((m) => byMuscle.get(m) ?? { muscle: m, weeks: new Array(heat.weekStarts.length).fill(0), avg4: 0 });
+    const rest = heat.rows.filter((r) => !ratedList.includes(r.muscle) && r.weeks.some((v) => v > 0)).sort((a, b) => b.avg4 - a.avg4);
+    return [...top.map((r) => ({ ...r, strong: true })), ...rest.map((r) => ({ ...r, strong: false }))];
+  }, [heat, ratedList]);
   const weekRange = (w: string) => {
     const start = new Date(`${w}T12:00:00`);
     const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 12);
     return `${fmtShortDate(start)} – ${fmtDate(end)}`;
   };
   const kw = (w: string) => isoWeek(`${w}T12:00:00`).week;
-  const bandOf = (v: number, strong: boolean) => (v <= 0 && strong ? 'low' : volumeBand(v));
   const heatView = (weeks: number, cell?: number) => {
     const from = heat.weekStarts.length - weeks;
     const cols = heat.weekStarts.slice(from);
     const last = heat.weekStarts.length - 1;
-    const running = (i: number) => (from + i === last ? ` · ${t('analysis.running')}` : '');
+    const isRunning = (c: number) => from + c === last;
+    const running = (c: number) => (isRunning(c) ? ` · ${t('analysis.running')}` : '');
+    const shade = (v: number, strong: boolean, c: number) => volumeShade(v, { rated: strong, running: isRunning(c) });
     return (
       <Heatmap
         rows={heatRows.map((r) => ({ key: r.muscle, label: muscleName(r.muscle), values: r.weeks.slice(from), strong: r.strong, right: fmtNum(r.avg4, 1) }))}
         columns={cols.map((w) => String(kw(w)))}
         columnsTitle={t('analysis.kwShort')}
-        band={bandOf}
+        band={shade}
         cell={cell}
         colDetail={(c) => `${t('analysis.kw', { n: kw(cols[c]!) })} · ${weekRange(cols[c]!)}${running(c)}`}
         detail={(ri, c) => {
           const r = heatRows[ri]!;
           const v = r.weeks[from + c] ?? 0;
-          return `${muscleName(r.muscle)} · ${t('analysis.kw', { n: kw(cols[c]!) })} (${weekRange(cols[c]!)}${running(c)}): ${t('analysis.hardSets', { n: fmtNum(v, 1) })} · ${t(`band.${bandOf(v, r.strong)}`)}`;
+          const s = shade(v, r.strong, c);
+          const why = s === 'open' ? t('bandWhy.open', { n: fmtNum(VOLUME_TARGET - v, 1) }) : t(`bandWhy.${s}`);
+          return `${muscleName(r.muscle)} · ${t('analysis.kw', { n: kw(cols[c]!) })} (${weekRange(cols[c]!)}${running(c)}): ${t('analysis.hardSets', { n: fmtNum(v, 1) })} · ${why}`;
         }}
       />
     );
   };
   const heatLegend = (
     <Row wrap gap={S.md}>
-      {(['low', 'moderate', 'target', 'high', 'none'] as const).map((b) => (
-        <LegendItem key={b} color={BAND_COLOR[b]} label={t(`band.${b}`)} />
+      {(['low', 'moderate', 'target', 'high', 'open', 'other'] as const).map((b) => (
+        <LegendItem key={b} color={BAND_COLOR[b]} outline={b === 'open'} label={t(`band.${b}`)} />
       ))}
     </Row>
   );
 
   // ---------------------------------------------------------------- octagon
   const snaps = useMemo(() => groupSnapshots(d.records, d.meta), [d.records, d.meta]);
+  // an area is rated when it holds at least one rated muscle (the trunk usually does not)
+  const groupRated = (k: string) => !!MUSCLE_GROUPS.find((g) => g.key === k)?.muscles.some((m) => ratedList.includes(m));
   const [snapPick, setSnapPick] = useState<number | null>(null);
   const snapIdx = snapPick ?? snaps.length - 1;
   const snap = snaps[snapIdx];
@@ -100,7 +108,7 @@ export default function Analysis() {
       <View style={{ gap: S.sm }}>
         <T style={{ fontWeight: '700' }}>{t('analysis.radarAt', { title: snap.title, date: fmtDay(snap.startedAt) })}</T>
         <View style={{ alignItems: 'center' }}>
-          <Radar keys={GROUP_KEYS} values={snap.values} compare={cmp?.values ?? null} size={size} label={groupName} band={(v) => bandOf(v, true)} />
+          <Radar keys={GROUP_KEYS} values={snap.values} compare={cmp?.values ?? null} size={size} label={groupName} band={(v, k) => volumeShade(v, { rated: groupRated(k) })} />
         </View>
         {snaps.length > 1 ? <StepSlider count={snaps.length} index={snapIdx} onChange={setSnapPick} /> : null}
         <T v="small" color={C.text}>
@@ -301,6 +309,7 @@ export default function Analysis() {
       {heatView(8)}
       {heatLegend}
       <T v="small">{t('analysis.volumeHow')}</T>
+      <RefLink k="acsm2026" />
       <RefLink k="dose" />
     </ChartSection>
   );
