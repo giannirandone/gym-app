@@ -27,8 +27,14 @@ aus einer Expo-Codebasis, Daten in Supabase. Sprachen Deutsch (Anrede „du“) 
   oder Termin verstrichen. Stern = neues Höchstgewicht im Wdh.-Bereich (`days.ts`).
 - Bewertungen messen zuerst am eigenen Ziel (V-Taper statt Normwert, Hebel für eigene Ziele vorn);
   Normwerte (Taille zu Größe, FFMI) bleiben als Gesundheits- bzw. Vergleichsrahmen sichtbar.
-- Keine persönlichen Daten ins Repo (Repo ist öffentlich). Hevy-Exporte, Importdateien,
-  echte Trainingsdaten bleiben außerhalb (`fixtures/private/` ist ignoriert).
+- **Entwicklung ohne persönliche Trainingsdaten.** Die App wird in Claude Code entwickelt, getrennt von Giannis
+  eigenem Training. Echte Sessions, Routinen, Messwerte und Ziele (seine und die anderer Nutzer) sind kein Teil der
+  Entwicklung und werden weder abgefragt noch berücksichtigt: keine Abfragen auf Nutzerzeilen der Produktions-DB
+  (Supabase-MCP nur für Schema, Migrationen, Advisors und Logs), keine Hevy- oder Gesundheits-Connectoren, keine
+  Exporte im Arbeitsverzeichnis. Beispiele, Tests und Screenshots nur mit synthetischen Daten (`e2e/fake.cjs`,
+  `e2e/seed.json`). Braucht ein Fehler echte Daten, beschreibt Gianni ihn selbst.
+- Keine persönlichen Daten ins Repo (Repo ist öffentlich). Hevy-Exporte, Importdateien und erzeugtes SQL bleiben
+  außerhalb (`fixtures/private/` ist ignoriert).
 
 ## Aufbau
 
@@ -39,8 +45,8 @@ aus einer Expo-Codebasis, Daten in Supabase. Sprachen Deutsch (Anrede „du“) 
 | `apps/app` | Expo SDK 58, Expo Router (`src/app`), läuft als Android-App und Web-SPA. |
 | `supabase/migrations` | Schema. Angewendet über das Supabase-MCP (Projekt `kbzgvnapifiuzhopttvw`, eu-central-1). |
 | `supabase/functions/signup` | Registrierung: legt bestätigte Konten über die Admin-API an (verify_jwt aus, prüft E-Mail und Passwortlänge). |
-| `scripts/hevy-import.ts` | Erster Import eines Hevy-Exports (Altbestand: schrieb `user_id` NULL für den inzwischen entfernten Claim; für neue Konten `user_id` direkt setzen). |
-| `scripts/hevy-sync.ts` | Abgleich mit Hevy: neue Übungen, Routinen (Ziele per Engine) und Workouts, idempotent über `external_id`; zieht Ziele aller aktiven Routinen nach. DB-Zustand vorher mit `scripts/hevy-db.sql`. |
+| `scripts/` | Hevy-Import und -Abgleich (`hevy-import.ts`, `hevy-sync.ts`, `hevy-db.sql`), Doku in `scripts/README.md`. Laufen mit echten Daten nur außerhalb der Entwicklung. |
+| `docs/` | `anforderungen.md` (Katalog mit IDs, Status und Prinzipien), `konzept.md` (Produktkonzept, Zielbilder offener Module). |
 
 ## Befehle
 
@@ -77,21 +83,6 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
 - Tagesfarben (`trainingDayInfo`): geplante Sätze aus `plan`; Hevy-Sessions ohne Plan werden an der heutigen
   Routine gemessen. Verstrichene bestätigte Termine ohne Training sind rote Tage.
 
-## Hevy-Abgleich (wenn in Hevy trainiert wurde)
-
-1. Per Hevy-Connector alle Workouts (`get_user_workouts`, alle Seiten) und Routinen (`get_user_routines`) holen,
-   als `workouts.json` (Array) und `routines.json` in einen Ordner **außerhalb des Repos** legen.
-2. DB-Zustand mit `scripts/hevy-db.sql` exportieren (E-Mail bzw. User-ID einsetzen, Spalte `db` als `db.json`).
-   Große Ergebnisse legt das MCP als Datei ab: JSON aus dem `untrusted-data`-Block ziehen.
-3. Für unbekannte Übungen `templates.json` aus `search_hevy_exercises` anlegen (Muskeln, Gerät).
-4. `npx tsx scripts/hevy-sync.ts <ordner> > sync.sql` (mit `SUMMARY=1` Vorschau auf stderr), dann per Supabase-MCP ausführen.
-   Routinen aus dem neuesten Hevy-Ordner werden aktiv, alle anderen archiviert. Ziele neuer Routinen: Hevy-Gewicht als
-   Startwert, Wiederholungen aus dem letzten e1RM geschätzt; gleiches Gewicht wie zuletzt → Engine (`nextTargets`),
-   `targets_updated_at` = Bearbeitungsdatum der Hevy-Routine. Neue Workouts bestehender Routinen ziehen deren Ziele per
-   Engine nach, wie `finishSession` in der App (außer die Ziele sind jünger als das Workout).
-   Einheiten: Hevy speichert kg (Faktor 2,20462); `detectEnteredUnit` erkennt getippte lb (auch 72,5 oder 36,8).
-   Übungen ohne bisherige Sätze bekommen beim ersten Workout die dort getippte Einheit.
-
 ## App-Konventionen
 
 - Kein `Alert.alert` (funktioniert im Web nicht): `Sheet`/`Confirm` aus `components/ui.tsx`.
@@ -118,8 +109,10 @@ cd apps/app && npx expo export -p android  # JS-Bundle-Check für Android
 
 ## Arbeitsweise (mit Gianni vereinbart)
 
-- Hevy-Daten nur bei größeren Analysen aktualisieren, nicht für das Laden der letzten Session (spart Credits).
-- Nach jeder Runde ein Doc: Anforderungen, Kontext, gezielte Fragen, Tabellen mit leerer Kommentar-/Antwortspalte.
+- Gianni entscheidet als Produktverantwortlicher; Status und offene Fragen stehen im Katalog `docs/anforderungen.md`
+  (IDs), den Claude nach jeder Änderung nachzieht.
+- Nach jeder Runde ein Doc: Anforderungen, Kontext, gezielte Fragen, Tabellen mit leerer Kommentar-/Antwortspalte,
+  ohne persönliche Trainingsdaten.
 - Seine Anmerkungen in Docs sind verbindliches Feedback.
 
 ## Offene Punkte
